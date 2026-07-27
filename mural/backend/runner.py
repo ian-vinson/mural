@@ -124,6 +124,29 @@ _IS_KDE = (
 )
 
 
+def _pipe_reader(pipe, level: int, prefix: str) -> None:
+    """Continuously drain *pipe* line-by-line, logging each line at
+    *level*. Runs until EOF (child closed the fd, normally on exit).
+
+    Draining unconditionally — not just after exit — is required: an OS
+    pipe has a fixed buffer (64KB default), and if nothing reads it, the
+    child's next write() blocks forever once it fills. That silently
+    freezes lwe with no crash and no exit code (#61).
+    """
+    try:
+        for raw_line in iter(pipe.readline, b""):
+            line = raw_line.decode("utf-8", errors="replace").rstrip()
+            if line:
+                logger.log(level, "%s: %s", prefix, line)
+    except (ValueError, OSError):
+        pass
+    finally:
+        try:
+            pipe.close()
+        except OSError:
+            pass
+
+
 def _kill_process(process: "subprocess.Popen[bytes]") -> None:
     """Terminate *process*'s process group; escalate to SIGKILL after timeout."""
     if process.poll() is not None:
@@ -247,6 +270,8 @@ class BackendRunner:
         self._assignments: list[WallpaperAssignment] = []
         self._extra_props: dict[str, str] = {}
         self._monitor_thread: threading.Thread | None = None
+        self._stdout_thread: threading.Thread | None = None
+        self._stderr_thread: threading.Thread | None = None
         self._stop_event = threading.Event()
         self._restart_count = 0
         self._start_time: float = 0.0
@@ -765,6 +790,8 @@ class BackendRunner:
                     proc.wait(timeout=2.0)
                 except psutil.TimeoutExpired:
                     pass
+                if self._process is not None and proc.pid == self._process.pid:
+                    self._join_pipe_readers()
             except (psutil.NoSuchProcess, psutil.AccessDenied):
                 pass
 
@@ -790,12 +817,38 @@ class BackendRunner:
         logger.info("lwe started (pid=%d)", self._process.pid)
         _write_pid_file(self._process.pid)
 
+        self._stdout_thread = threading.Thread(
+            target=_pipe_reader,
+            args=(self._process.stdout, logging.DEBUG, "lwe stdout"),
+            name="lwe-stdout-reader",
+            daemon=True,
+        )
+        self._stderr_thread = threading.Thread(
+            target=_pipe_reader,
+            args=(self._process.stderr, logging.WARNING, "lwe stderr"),
+            name="lwe-stderr-reader",
+            daemon=True,
+        )
+        self._stdout_thread.start()
+        self._stderr_thread.start()
+
         self._monitor_thread = threading.Thread(
             target=self._monitor_process,
             name="lwe-monitor",
             daemon=True,
         )
         self._monitor_thread.start()
+
+    def _join_pipe_readers(self) -> None:
+        """Join the stdout/stderr reader threads with a short timeout.
+
+        Called once the process they were draining is confirmed dead, so a
+        retiring process's log lines can't interleave with the next
+        process's startup.
+        """
+        for t in (self._stdout_thread, self._stderr_thread):
+            if t and t.is_alive():
+                t.join(timeout=1.0)
 
     def _stop_process(self) -> None:
         """Send SIGTERM to the process group; escalate to SIGKILL after timeout."""
@@ -804,6 +857,7 @@ class BackendRunner:
         if self._process.poll() is not None:
             self._process = None
             _remove_pid_file()
+            self._join_pipe_readers()
             return
 
         pid = self._process.pid
@@ -828,6 +882,7 @@ class BackendRunner:
 
         self._process = None
         _remove_pid_file()
+        self._join_pipe_readers()
 
     # ------------------------------------------------------------------
     # Background monitor thread
@@ -844,16 +899,6 @@ class BackendRunner:
             return
 
         returncode = process.wait()
-
-        # Log whatever lwe wrote to stderr so failures are diagnosable.
-        if process.stderr:
-            try:
-                stderr_out = process.stderr.read().decode("utf-8", errors="replace").strip()
-                if stderr_out:
-                    for line in stderr_out.splitlines():
-                        logger.warning("lwe stderr: %s", line)
-            except Exception:
-                pass
 
         # If self._process has been replaced (overlap transition), this
         # monitor was watching the retired process — exit without restarting.
