@@ -7,8 +7,26 @@ from typing import Any
 
 from jose import JWTError, jwt
 
-_SECRET = os.environ.get("JWT_SECRET", "change-me-in-production")
 _ALGORITHM = "HS256"
+_MIN_SECRET_BYTES = 32  # RFC 7518, 3.2: at least as long as the hash
+
+
+def _read_secret() -> str:
+    """Return ``JWT_SECRET``. Whoever knows it can log in as anybody.
+
+    Raises:
+        RuntimeError: It isn't set or too easy to guess, so the server must not start.
+    """
+    secret = os.environ.get("JWT_SECRET", "").strip()
+    if len(secret.encode()) < _MIN_SECRET_BYTES or len(set(secret)) < 10:
+        raise RuntimeError(
+            "Set the environment variable JWT_SECRET to a random text, for example one from: "
+            "python3 -c 'import secrets; print(secrets.token_hex(32))'"
+        )
+    return secret
+
+
+_SECRET = _read_secret()
 
 
 def create_token(user_id: str) -> str:
