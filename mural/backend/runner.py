@@ -71,6 +71,10 @@ _PROPERTIES_FILE = Path("~/.config/mural/live_properties.json").expanduser()
 # How long a new engine may take to draw its first frame before the old one is
 # stopped anyway, and how long loading one wallpaper may take.
 _READY_TIMEOUT = 8.0
+
+# Settings for video decoding, and what the engine's --hwdec calls them.
+_DECODERS = {"nvdec": "nvdec-copy", "vaapi": "vaapi-copy", "disabled": "no"}
+
 _LOAD_TIMEOUT = 20.0
 
 # Records the PID of the lwe process this user's Mural instance most
@@ -111,6 +115,15 @@ def _in_group(pid: int, leader: int) -> bool:
         return os.getpgid(pid) == leader
     except OSError:
         return False
+
+
+def _title(wallpaper: str) -> str:
+    """The wallpaper's name for people to read."""
+    try:
+        text = (Path(wallpaper) / "project.json").read_text(encoding="utf-8", errors="replace")
+        return str(json.loads(text)["title"])
+    except (OSError, ValueError, KeyError, TypeError):
+        return Path(wallpaper).name
 
 
 def _read_pid_file() -> int | None:
@@ -308,7 +321,8 @@ class BackendRunner:
 
         # Control socket of the running engine, None if it has none.
         self._control: EngineControl | None = None
-        self._control_support: tuple[str, float, bool] | None = None
+        self._help: tuple[str, float, bytes] | None = None
+        self._problem = ""
         self._launch_count = 0
         self._shown_options: dict[str, tuple[str, str, dict[str, str]]] = {}
         self._retire_thread: threading.Thread | None = None
@@ -489,27 +503,34 @@ class BackendRunner:
     # Changing wallpapers without a gap (called with _lock held)
     # ------------------------------------------------------------------
 
-    def _engine_has_control(self) -> bool:
-        """Whether this engine knows ``--control-socket``.
+    def _engine_help(self) -> bytes:
+        """What the engine says about its options.
 
         Other engines exit on an option they don't know, so ask first.
         """
         try:
             key = (str(self._binary), self._binary.stat().st_mtime)
         except OSError:
-            return False
-        if self._control_support is None or self._control_support[:2] != key:
+            return b""
+        if self._help is None or self._help[:2] != key:
             try:
                 result = subprocess.run(
                     [str(self._binary), "--help"],
                     stdin=subprocess.DEVNULL, capture_output=True, timeout=5,
                 )
-                supported = b"--control-socket" in result.stdout + result.stderr
+                text = result.stdout + result.stderr
             except (OSError, subprocess.TimeoutExpired):
-                supported = False
-            self._control_support = (*key, supported)
-            logger.info("Engine control socket: %s", "yes" if supported else "not supported")
-        return self._control_support[2]
+                text = b""
+            self._help = (*key, text)
+            logger.info(
+                "Engine control socket: %s",
+                "yes" if b"--control-socket" in text else "not supported",
+            )
+        return self._help[2]
+
+    def _engine_has_control(self) -> bool:
+        """Whether this engine knows ``--control-socket``."""
+        return b"--control-socket" in self._engine_help()
 
     def _switch_live(self, assignments: list[WallpaperAssignment]) -> bool:
         """Show *assignments* on the running engine.
@@ -808,6 +829,10 @@ class BackendRunner:
         if self._fps_limit > 0:
             cmd += ["--fps", str(self._fps_limit)]
 
+        decoder = _DECODERS.get(self._video_hwaccel)
+        if decoder and b"--hwdec" in self._engine_help() and decoder.encode() in self._engine_help():
+            cmd += ["--hwdec", decoder]
+
         # Audio
         # lwe's --volume scale is 0-128 (128 = full volume), not 0-100.
         # Always pass --volume explicitly so lwe never falls back to its
@@ -839,7 +864,7 @@ class BackendRunner:
         if self._disable_particles:
             cmd.append("--disable-particles")
         if self._clamping and self._clamping != "clamp":
-            cmd += ["--clamping", self._clamping]
+            cmd += ["--clamp", self._clamping]
         if self._render_debug:
             cmd += ["--render-debug", self._render_debug_type]
 
@@ -886,15 +911,9 @@ class BackendRunner:
         if not scaling or scaling == "default":
             scaling = assignment.scaling or "default"
 
-        properties: dict[str, str] = {}
-        if self._video_hwaccel == "disabled":
-            properties["hwdec"] = "no"
-        elif self._video_hwaccel in ("vaapi", "nvdec"):
-            properties["hwdec"] = self._video_hwaccel
-
-        properties.update(
-            {key: str(value) for key, value in real_property_overrides(overrides).items()}
-        )
+        properties = {
+            key: str(value) for key, value in real_property_overrides(overrides).items()
+        }
 
         try:
             speed = float(overrides.get("speed", "1.0"))
