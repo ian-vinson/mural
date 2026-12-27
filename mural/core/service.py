@@ -763,6 +763,7 @@ class MuralCoreService(IMuralCore):
         if self._pause_reasons:
             return False  # battery or app rule has suspended playback
 
+        self._monitor_manager.adopt_new_monitors()
         active = self._monitor_manager.active_assignments()
         self._manage_plasma_desktops()
         if not active:

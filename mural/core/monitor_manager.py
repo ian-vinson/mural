@@ -509,6 +509,29 @@ class MonitorManager:
         self._assignments[monitor_name].enabled = enabled
         self.save_assignments()
 
+    def adopt_new_monitors(self) -> list[str]:
+        """Give monitors never seen before the wallpaper all others share.
+
+        With different wallpapers, or only one known monitor, there is none
+        for all of them, and new monitors keep the desktop's own wallpaper.
+
+        Returns:
+            Names of the monitors that got it.
+        """
+        known = list(self._assignments.values())
+        choices = {(a.wallpaper, a.scaling, a.enabled) for a in known}
+        if len(known) < 2 or len(choices) != 1:
+            return []
+        wallpaper, scaling, enabled = choices.pop()
+        new = [m.name for m in self._monitors if m.name not in self._assignments]
+        if not wallpaper or not enabled or not new:
+            return []
+        for name in new:
+            self._assignments[name] = MonitorAssignment(name, wallpaper, scaling=scaling)
+        self.save_assignments()
+        logger.info("New monitor, showing the same wallpaper as the others: %s", ", ".join(new))
+        return new
+
     def active_assignments(self) -> list[MonitorAssignment]:
         """Return enabled assignments that have a wallpaper set."""
         return [

@@ -355,3 +355,26 @@ def test_waiting_to_restart_leaves_a_newer_engine_alone(tmp_path, monkeypatch):
         assert runner.switches_live
     finally:
         runner.stop()
+
+
+@pytest.mark.parametrize("known, shown", [
+    ({"A": "/one", "B": "/one"}, "/one"),
+    ({"A": "/one", "B": "/two"}, None),
+    ({"A": "/one"}, None),
+    ({"A": "/one", "B": "/one", "NEW": ""}, None),
+    ({"A": "", "B": ""}, None),
+])
+def test_new_monitor_gets_the_wallpaper_all_others_share(tmp_path, known, shown):
+    from mural.core.monitor_manager import Monitor, MonitorManager
+
+    path = tmp_path / "monitors.json"
+    path.write_text(json.dumps({name: {"wallpaper": w} for name, w in known.items()}))
+    manager = MonitorManager(config_path=path)
+    manager.load_assignments()
+    manager._monitors = [Monitor("A"), Monitor("NEW")]
+    manager.adopt_new_monitors()
+    active = {a.monitor_name: a.wallpaper for a in manager.active_assignments()}
+    assert active.get("NEW") == shown
+    assert json.loads(path.read_text()).get("NEW", {}).get("wallpaper") == (
+        shown if "NEW" not in known else ""
+    )
