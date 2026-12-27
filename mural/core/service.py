@@ -58,7 +58,7 @@ from mural.backend.discovery import DiscoveryResult, discover, find_lwe_binary
 from mural.backend.runner import RUNTIME_DIR, BackendRunner, WallpaperAssignment
 from mural.config import config as _cfg, DOWNLOAD_DIR
 from mural.core import options
-from mural.core.playlist import Playlist, PlaylistStore
+from mural.core.playlist import PlaylistStore
 from mural.core.monitor_manager import MonitorManager
 from mural.core.profiles import ProfileStore
 from mural.detection import detect, DetectionResult
@@ -568,7 +568,6 @@ class MuralCoreService(IMuralCore):
         return ok
 
     def RandomWallpaper(self) -> bool:  # type: ignore[override]
-        import random
         wallpapers = self._discover_library_wallpapers()
         if not wallpapers:
             return False

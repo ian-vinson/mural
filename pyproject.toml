@@ -25,3 +25,11 @@ mural-cli = "mural.cli:main"
 
 [tool.hatch.build.targets.wheel]
 packages = ["mural"]
+
+[tool.ruff.lint]
+# Mistakes, not style: broken syntax, undefined, unused and redefined names.
+select = ["E4", "E7", "E9", "F"]
+
+[tool.ruff.lint.per-file-ignores]
+# GLib's version has to be chosen before it's imported.
+"mural/core/service.py" = ["E402"]

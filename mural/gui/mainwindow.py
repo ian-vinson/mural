@@ -714,7 +714,10 @@ class _PreviewPanel(QWidget):
                         btn.clicked.disconnect(old_fn)
                     except RuntimeError:
                         pass
-                fn = lambda _checked=False, c=hex_c: self._copy_swatch(c)
+
+                def fn(_checked: bool = False, c: str = hex_c) -> None:
+                    self._copy_swatch(c)
+
                 btn._swatch_fn = fn
                 btn.clicked.connect(fn)
                 btn.show()

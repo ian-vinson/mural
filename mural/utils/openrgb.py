@@ -86,11 +86,13 @@ def _parse_led_count(data: bytes) -> int:
         _, pos = _parse_string(data, pos)   # version
         _, pos = _parse_string(data, pos)   # serial
         _, pos = _parse_string(data, pos)   # location
-        num_modes = struct.unpack_from("<H", data, pos)[0]; pos += 2
+        num_modes = struct.unpack_from("<H", data, pos)[0]
+        pos += 2
         for _ in range(num_modes):
             pos = _skip_mode(data, pos)
         pos += 4  # active_mode
-        num_zones = struct.unpack_from("<H", data, pos)[0]; pos += 2
+        num_zones = struct.unpack_from("<H", data, pos)[0]
+        pos += 2
         for _ in range(num_zones):
             pos = _skip_zone(data, pos)
         return struct.unpack_from("<H", data, pos)[0]
