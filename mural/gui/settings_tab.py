@@ -70,6 +70,8 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from mural.backend.runner import DECODERS, RENDER_DEBUG_TYPES
+
 _POWER_PRESETS = {
     "Gaming":  {
         "fps_limit": 0, "mute_audio": False, "volume": 100, "no_automute": True,
@@ -354,6 +356,9 @@ class SettingsTab(QWidget):
         super().__init__(parent)
         self._core = core_proxy
         self._settings = _load_settings()
+        self._engine: dict[str, Any] | None = None
+        self._missing_widgets: set[QWidget] = set()
+
         self._build_ui()
         self._populate_from_settings()
         self._refresh_monitors()
@@ -1022,6 +1027,11 @@ class SettingsTab(QWidget):
         self._quality_note.setStyleSheet("color: #888; font-size: 11px;")
         self._quality_note.setWordWrap(True)
         layout.addWidget(self._quality_note)
+
+        self._engine_label = QLabel()
+        self._engine_label.setStyleSheet("color: #888; font-size: 11px;")
+        self._engine_label.setWordWrap(True)
+        layout.addWidget(self._engine_label)
 
         self._disable_particles_chk = QCheckBox("Disable particle effects")
         layout.addWidget(self._disable_particles_chk)
@@ -2069,7 +2079,7 @@ class SettingsTab(QWidget):
         form.addRow("Render debug:", self._render_debug_chk)
 
         self._render_debug_type_combo = QComboBox()
-        self._render_debug_type_combo.addItems(["full", "wireframe", "depth"])
+        self._render_debug_type_combo.addItems(RENDER_DEBUG_TYPES)
         form.addRow("Debug type:", self._render_debug_type_combo)
 
         note = QLabel("Toggled via Ctrl+Shift+D. Restart lwe after saving.")
@@ -2278,7 +2288,7 @@ class SettingsTab(QWidget):
         if ci >= 0:
             self._clamping_combo.setCurrentIndex(ci)
         self._render_debug_chk.setChecked(s.get("render_debug", False))
-        rd_type = s.get("render_debug_type", "full")
+        rd_type = s.get("render_debug_type", RENDER_DEBUG_TYPES[0])
         ri = self._render_debug_type_combo.findText(rd_type)
         if ri >= 0:
             self._render_debug_type_combo.setCurrentIndex(ri)
@@ -2503,6 +2513,8 @@ class SettingsTab(QWidget):
         self._gapless_note.setVisible(gapless)
         self._transition_note.setVisible(not gapless)
 
+        self._show_missing_options(status)
+
         plasma = status.get("desktop") == "plasma" and status.get("session") == "wayland"
         running = bool(status.get("running", False))
         self._plasma_desktop_chk.setEnabled(plasma and (gapless or not running))
@@ -2513,6 +2525,59 @@ class SettingsTab(QWidget):
         else:
             note = "If off, the wallpaper covers the desktop icons and the right-click menu."
         self._plasma_desktop_note.setText(note)
+
+    def _show_missing_options(self, status: dict[str, Any]) -> None:
+        """Turn off settings the installed engine has no option for."""
+        try:
+            engine = json.loads(status.get("engine", "{}"))
+        except ValueError:
+            engine = {}
+        if engine == self._engine:
+            return
+        self._engine = engine
+
+        options = set(engine.get("options", []))
+        needed = {
+            "--screen-span": (self._screen_span_chk,),
+            "--noautomute": (self._no_automute_chk,),
+            "--no-audio-processing": (self._no_audio_processing_chk,),
+            "--fullscreen-pause-only-active": (self._fs_active_radio,),
+            "--fullscreen-pause-ignore-appid": (self._fs_ignore_edit,),
+            "--disable-mouse": (self._disable_mouse_chk,),
+            "--disable-parallax": (self._disable_parallax_chk,),
+            "--disable-particles": (self._disable_particles_chk,),
+            "--clamp": (self._clamping_combo,),
+            "--hwdec": (self._video_hwaccel_combo,),
+            "--render-debug": (self._render_debug_chk, self._render_debug_type_combo),
+        }
+        for option, widgets in needed.items():
+            # An engine that says nothing about itself may well have it.
+            missing = bool(options) and option not in options
+            for widget in widgets:
+                if missing:
+                    self._missing_widgets.add(widget)
+                    widget.setEnabled(False)
+                    widget.setToolTip("Your engine can't do this.")
+                elif widget in self._missing_widgets:
+                    self._missing_widgets.discard(widget)
+                    widget.setEnabled(True)
+                    widget.setToolTip("")
+
+        decoders = engine.get("choices", {}).get("--hwdec")
+        for index in range(self._video_hwaccel_combo.count()):
+            value = DECODERS.get(self._video_hwaccel_combo.itemData(index))
+            usable = not decoders or value is None or value in decoders
+            self._video_hwaccel_combo.model().item(index).setEnabled(usable)
+
+        if not options:
+            text = "Engine: not found, or it doesn't say what it can do."
+        elif engine.get("version"):
+            text = f"Engine: {engine['name']} {engine['version']} (Mural's own)."
+        else:
+            text = "Engine: another linux-wallpaperengine. Settings it doesn't have are turned off."
+        if options and "set-playback" not in engine.get("commands", []):
+            text += " Pausing stops it, and changing the volume restarts it."
+        self._engine_label.setText(text)
 
     def refresh_monitors(self) -> None:
         """Show the monitors that are connected now."""

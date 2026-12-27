@@ -267,6 +267,9 @@ def _build_tray(app: QApplication, window: QMainWindow) -> QSystemTrayIcon:
     open_action.triggered.connect(window.raise_)
     menu.addAction(open_action)
 
+    if hasattr(window, "pause_action"):
+        menu.addAction(window.pause_action)
+
     menu.addSeparator()
 
     quit_action = QAction("Quit", menu)

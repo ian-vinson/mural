@@ -1414,6 +1414,13 @@ class MainWindow(QMainWindow):
         view_menu.addActions([lib_action, plat_action, play_action, sett_action])
 
         service_menu = menubar.addMenu("&Service")
+        self.pause_action = QAction("&Pause Wallpapers", self)
+        self.pause_action.setShortcut(QKeySequence("Ctrl+P"))
+        self.pause_action.setCheckable(True)
+        self.pause_action.setEnabled(False)
+        self.pause_action.triggered.connect(self._toggle_pause)
+        service_menu.addAction(self.pause_action)
+        service_menu.addSeparator()
         start_action = QAction("Start Core Service", self)
         start_action.triggered.connect(self._start_service)
         restart_action = QAction("Restart Core Service", self)
@@ -1593,6 +1600,13 @@ class MainWindow(QMainWindow):
         self._preview.refresh_monitors()
         self._update_status_bar()
 
+    def _toggle_pause(self) -> None:
+        try:
+            self._core.TogglePause()
+        except Exception as exc:
+            self._status_bar_label.setText(f"Could not pause: {exc}")
+        self._update_status_bar()
+
     def _show_status(self, status: dict) -> None:
         """Show changes that happened outside this window."""
         self._settings_tab.show_engine_abilities(status)
@@ -1611,7 +1625,8 @@ class MainWindow(QMainWindow):
 
     def _update_status_bar(self) -> None:
         """Poll the Core Service for status and update the indicator dot."""
-        running = False
+        running = paused = False
+        engine = ""
         if self._core:
             try:
                 status = {
@@ -1619,16 +1634,22 @@ class MainWindow(QMainWindow):
                     for key, value in self._core.GetStatus().items()
                 }
                 running = bool(status.get("running", False))
+                paused = bool(status.get("paused", False))
+                about = json.loads(status.get("engine", "{}"))
+                engine = f"\nEngine: {about.get('name') or 'unknown'} {about.get('version', '')}"
+                self.pause_action.setEnabled(True)
+                self.pause_action.setChecked(bool(status.get("paused_by_user", False)))
                 self._show_status(status)
             except Exception:
                 logger.debug("Could not read the service's status", exc_info=True)
 
-        colour = "#00C853" if running else "#FF5252"
+        colour = "#FFB300" if paused else "#00C853" if running else "#FF5252"
         self._service_dot.setStyleSheet(
             f"color: {colour}; font-size: 16px; padding-right: 8px;"
         )
         self._service_dot.setToolTip(
-            "Core Service: running" if running else "Core Service: stopped"
+            ("Wallpapers: paused" if paused else "Wallpapers: running" if running
+             else "Wallpapers: stopped") + engine.rstrip()
         )
 
     # ------------------------------------------------------------------
