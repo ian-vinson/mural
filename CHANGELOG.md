@@ -4,6 +4,39 @@ All notable changes to Mural are documented here.
 
 ---
 
+## [Unreleased]
+
+### Added
+- Options for every wallpaper: size, alignment, position, zoom, flip, speed, volume, mute, reaction to sound,
+  brightness, contrast, saturation, hue and border colour. Drag the picture in the preview to move it, scroll to
+  zoom, or use the arrow keys.
+- The author's options for scenes, videos and web pages, with every documented type, conditions, readable names
+  and group headings.
+- Workshop presets, with the preset's values as defaults.
+- Pausing for fullscreen, maximized and focused windows on KDE Plasma.
+- Choosing the engine in Settings.
+- A message that says why a wallpaper can't be shown.
+- CI: tests, ruff and a package build.
+
+### Changed
+- Options are saved for each monitor, also when several show the same wallpaper. They moved to
+  `~/.config/mural/wallpaper_options.json`; the old file stays as it was.
+- Double-clicking a wallpaper uses the monitor chosen in the panel instead of always the first one.
+
+### Fixed
+- Dropdown options saved the place in the list instead of the value.
+- An engine without live options was ended by the signal meant to update them.
+- A deleted wallpaper on one monitor kept the others from starting.
+
+### Removed
+- The "Ping-pong" and "Video loop default" settings. They never did anything.
+- Looking for the engine in `~/Downloads`.
+
+### Security
+- The platform server doesn't start without a real `JWT_SECRET`.
+
+---
+
 ## [0.2.0] — 2026-06-26
 
 ### Added

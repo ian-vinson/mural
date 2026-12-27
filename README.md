@@ -48,7 +48,7 @@ WALLPAPER PLAYBACK
 - Disable audio processing: turns off audio-reactive features
 - Disable particles, disable mouse parallax, disable parallax depth
 - Texture clamping mode: clamp / border / repeat
-- Video loop mode per wallpaper: loop / no loop / ping-pong
+- Options for every wallpaper and monitor: position, zoom, flip, speed, volume, colours and the author's own options
 - Per-wallpaper animation speed slider: 0.25x to 2.0x
 - Video hardware acceleration: Auto / NVDEC / VAAPI / Disabled
 - Process priority: Normal / Below normal / Idle (nice values)
