@@ -50,6 +50,12 @@ while True:
             reply = {{"ok": False, "code": "restart-required", "error": "web"}}
         if "broken" in request.get("path", ""):
             reply = {{"ok": False, "code": "load-failed", "error": "broken"}}
+        if "off" in request.get("path", ""):
+            reply = {{"ok": False, "code": "screens-off", "error": "off"}}
+        if request["cmd"] == "subscribe":
+            for connected in ({{}}, {{"DP-3": {{"x": 0, "y": 0, "width": 9, "height": 9}}}}):
+                client.sendall(json.dumps({{"ok": True, "connected": connected}}).encode() + b"\\n")
+            break
         if request["cmd"] == "set-wallpaper" and reply["ok"]:
             screens[request["screen"]] = request["path"]
         if request["cmd"] != "pointer":
@@ -245,3 +251,107 @@ def test_bundled_plugin_is_new_enough():
 def test_plasma_script_lists_the_managed_monitors():
     assert "const managed = [[0, 0], [0, 1440]];" in plasma_desktop.plasma_script([(0, 0), (0, 1440)])
     assert "const managed = [];" in plasma_desktop.plasma_script([])
+
+
+def test_reports_monitors_the_engine_sees(tmp_path, monkeypatch):
+    _isolate(monkeypatch, tmp_path)
+    engine = Engine(tmp_path, "--control-socket <path>")
+    seen: list[dict] = []
+    runner = BackendRunner(binary_path=engine.binary, on_screens_changed=seen.append)
+    try:
+        runner.start(_assign(tmp_path, "one"))
+        engine.wait_for(lambda: len(seen) == 2)
+        assert seen[0] == {}
+        assert seen[1]["DP-3"]["width"] == 9
+    finally:
+        runner.stop()
+
+
+def test_wallpaper_changed_while_monitors_are_off_is_asked_again(tmp_path, monkeypatch):
+    _isolate(monkeypatch, tmp_path)
+    engine = Engine(tmp_path, "--control-socket <path>")
+    runner = BackendRunner(binary_path=engine.binary, on_running_changed=lambda _running: None)
+    try:
+        runner.start(_assign(tmp_path, "one"))
+        engine.wait_for(lambda: engine.requests("status"))
+        for count in (1, 2):
+            runner.start(_assign(tmp_path, "off"))
+            engine.wait_for(lambda count=count: len(engine.requests("set-wallpaper")) == count)
+        assert engine.starts() == 1
+    finally:
+        runner.stop()
+
+
+def test_says_what_went_wrong(tmp_path, monkeypatch):
+    _isolate(monkeypatch, tmp_path)
+    engine = Engine(tmp_path, "--control-socket <path>")
+    runner = BackendRunner(binary_path=engine.binary, on_running_changed=lambda _running: None)
+    try:
+        runner.start(_assign(tmp_path, "one"))
+        engine.wait_for(lambda: engine.requests("status"))
+        assert runner.problem == ""
+        broken = _assign(tmp_path, "broken")
+        (tmp_path / "broken/project.json").write_text('{"title": "My Cat"}')
+        runner.start(broken)
+        engine.wait_for(lambda: runner.problem)
+        assert "My Cat" in runner.problem and "DP-3" in runner.problem
+        runner.start(_assign(tmp_path, "two"))
+        engine.wait_for(lambda: not runner.problem)
+    finally:
+        runner.stop()
+
+
+@pytest.mark.parametrize("setting, option", [
+    ("auto", None), ("disabled", "no"), ("nvdec", "nvdec-copy"), ("vaapi", "vaapi-copy"),
+])
+def test_video_decoder_is_an_engine_option(tmp_path, monkeypatch, setting, option):
+    _isolate(monkeypatch, tmp_path)
+    for name, choices in (("new", "--hwdec auto, nvdec-copy, vaapi-copy, or no"), ("old", "--fps")):
+        (tmp_path / name).mkdir()
+        engine = Engine(tmp_path / name, choices)
+        runner = BackendRunner(binary_path=engine.binary, video_hwaccel=setting, clamping="border")
+        command = runner._build_command(_assign(tmp_path, "one"))
+        assert not any("hwdec=" in part for part in command)
+        assert command[command.index("--clamp") + 1] == "border"
+        if name == "new" and option:
+            assert command[command.index("--hwdec") + 1] == option
+        else:
+            assert "--hwdec" not in command
+
+
+def test_kscreen_places_are_scaled_and_disabled_monitors_left_out(monkeypatch):
+    from mural.core import monitor_manager
+
+    def output(name: str, enabled: bool, y: int) -> dict:
+        return {
+            "name": name, "enabled": enabled, "connected": True, "scale": 1.25, "priority": 1,
+            "pos": {"x": 0, "y": y}, "size": {"width": 3440, "height": 1440},
+        }
+
+    text = json.dumps({"outputs": [output("DP-3", True, 1152), output("HDMI-A-1", False, 0)]})
+    monkeypatch.setattr(
+        monitor_manager.subprocess, "run",
+        lambda *_args, **_kwargs: subprocess.CompletedProcess([], 0, stdout=text),
+    )
+    monitors = monitor_manager._detect_via_kscreen()
+    assert [(m.name, m.x, m.y, m.width, m.height) for m in monitors] == [("DP-3", 0, 1152, 2752, 1152)]
+
+
+def test_waiting_to_restart_leaves_a_newer_engine_alone(tmp_path, monkeypatch):
+    _isolate(monkeypatch, tmp_path)
+    engine = Engine(tmp_path, "--control-socket <path>")
+    runner = BackendRunner(binary_path=engine.binary, on_running_changed=lambda _running: None)
+    try:
+        runner.start(_assign(tmp_path, "one"))
+        engine.wait_for(lambda: engine.requests("status"))
+        os.kill(runner.pid, signal.SIGKILL)
+        engine.wait_for(lambda: not runner.is_running())
+        runner.start(_assign(tmp_path, "two"))  # before the restart, a second later
+        engine.wait_for(lambda: engine.starts() == 2)
+        pid = runner.pid
+        time.sleep(1.5)
+        assert runner.pid == pid
+        assert engine.starts() == 2
+        assert runner.switches_live
+    finally:
+        runner.stop()
