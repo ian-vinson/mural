@@ -50,6 +50,7 @@ PlatformTab.wallpaper_downloaded→ LibraryTab.refresh
 from __future__ import annotations
 
 import json
+import logging
 import subprocess
 import threading
 from pathlib import Path
@@ -123,6 +124,9 @@ def _drain_preview_stderr(proc: "subprocess.Popen[bytes]") -> None:
 # Background palette worker
 # ---------------------------------------------------------------------------
 
+logger = logging.getLogger(__name__)
+
+
 class _PaletteWorker(QThread):
     """Extracts a color palette from an image in a background thread."""
 
@@ -156,6 +160,7 @@ class _PreviewPanel(QWidget):
     """
 
     scaling_changed: ClassVar[Signal] = Signal(str)
+    applied: ClassVar[Signal] = Signal()
 
     def __init__(
         self,
@@ -1179,6 +1184,7 @@ class _PreviewPanel(QWidget):
             self._fade_overlay.do_transition(duration_ms=fade_ms, on_peak=_do_set)
         else:
             _do_set()
+        self.applied.emit()
 
     def _switches_live(self) -> bool:
         """Whether the running engine changes wallpapers without a gap."""
@@ -1270,6 +1276,9 @@ class MainWindow(QMainWindow):
                 geo.x() + (geo.width() - self.width()) // 2,
                 geo.y() + (geo.height() - self.height()) // 2,
             )
+
+        self._known_monitors: list[str] | None = None
+        self._shown_problem = ""
 
         self._build_ui()
         self._build_menu()
@@ -1429,6 +1438,9 @@ class MainWindow(QMainWindow):
     # ------------------------------------------------------------------
 
     def _connect_signals(self) -> None:
+        # Loading takes a moment, and only then it's known whether it worked.
+        self._preview.applied.connect(lambda: QTimer.singleShot(2500, self._update_status_bar))
+
         # Both content tabs feed the same preview panel.
         self._library_tab.wallpaper_selected.connect(self._preview.show_wallpaper)
         self._library_tab.wallpaper_apply_requested.connect(self._on_quick_apply)
@@ -1523,6 +1535,7 @@ class MainWindow(QMainWindow):
         if monitors:
             try:
                 self._core.SetWallpaper(monitors[0], info.path, "default")
+                QTimer.singleShot(2500, self._update_status_bar)
                 self.statusBar().showMessage(
                     f"Applied '{info.name}' to {monitors[0]}", 4000
                 )
@@ -1580,15 +1593,35 @@ class MainWindow(QMainWindow):
         self._preview.refresh_monitors()
         self._update_status_bar()
 
+    def _show_status(self, status: dict) -> None:
+        """Show changes that happened outside this window."""
+        self._settings_tab.show_engine_abilities(status)
+
+        monitors = list(status.get("monitors", []))
+        if monitors != self._known_monitors:
+            if self._known_monitors is not None:
+                self._preview.refresh_monitors()
+                self._settings_tab.refresh_monitors()
+            self._known_monitors = monitors
+
+        problem = str(status.get("problem", ""))
+        if problem != self._shown_problem:
+            self._shown_problem = problem
+            self._status_bar_label.setText(problem or "Ready")
+
     def _update_status_bar(self) -> None:
         """Poll the Core Service for status and update the indicator dot."""
         running = False
         if self._core:
             try:
-                status = self._core.GetStatus()
+                status = {
+                    key: value.unpack() if hasattr(value, "unpack") else value
+                    for key, value in self._core.GetStatus().items()
+                }
                 running = bool(status.get("running", False))
+                self._show_status(status)
             except Exception:
-                pass
+                logger.debug("Could not read the service's status", exc_info=True)
 
         colour = "#00C853" if running else "#FF5252"
         self._service_dot.setStyleSheet(

@@ -554,6 +554,7 @@ class MuralCoreService(IMuralCore):
             "running": GLib.Variant("b", running),
             "pid": GLib.Variant("i", pid),
             "switches_live": GLib.Variant("b", bool(running and self._runner.switches_live)),
+            "problem": GLib.Variant("s", self._runner.problem if self._runner else ""),
             "monitors": GLib.Variant("as", self.GetMonitors()),
             "desktop": GLib.Variant("s", self._detection.desktop),
             "session": GLib.Variant("s", self._detection.session),

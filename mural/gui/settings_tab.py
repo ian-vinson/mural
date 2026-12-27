@@ -133,6 +133,7 @@ _DEFAULT_SETTINGS: dict[str, Any] = {
     "screensaver_enabled": False,
     "screensaver_timeout_minutes": 5,
     "auto_sddm_update": False,
+    "plasma_desktop_integration": True,
     "fade_transition": True,
     "fade_duration_ms": 400,
     "transition_mode": "auto",
@@ -446,7 +447,7 @@ class SettingsTab(QWidget):
 
         detect_btn = QPushButton("Re-detect Monitors")
         detect_btn.setFixedWidth(160)
-        detect_btn.clicked.connect(self._refresh_monitors)
+        detect_btn.clicked.connect(self._detect_monitors)
         layout.addWidget(detect_btn, alignment=Qt.AlignmentFlag.AlignLeft)
 
         # ── Profiles ──
@@ -498,6 +499,15 @@ class SettingsTab(QWidget):
         layout.addLayout(profile_btn_row)
 
         return box
+
+    def _detect_monitors(self) -> None:
+        """Have the Core Service look for monitors again, then show them."""
+        if self._core:
+            try:
+                self._core.DetectMonitors()
+            except Exception as exc:
+                self._status_label.setText(f"Could not look for monitors: {exc}")
+        self._refresh_monitors()
 
     def _refresh_monitors(self) -> None:
         """Query the Core Service for monitor list and populate the table."""
@@ -910,7 +920,7 @@ class SettingsTab(QWidget):
         self._on_display_sleep_combo.addItem("Keep running", "keep")
         form.addRow("Display asleep:", self._on_display_sleep_combo)
 
-        sleep_note = QLabel("Stops lwe when the display sleeps to free VRAM; resumes on wake.")
+        sleep_note = QLabel("Stops the wallpaper when the display sleeps to free video memory, and starts it again on wake.")
         sleep_note.setWordWrap(True)
         sleep_note.setStyleSheet("color: #666; font-size: 10px;")
         form.addRow("", sleep_note)
@@ -948,7 +958,15 @@ class SettingsTab(QWidget):
         self._transition_mode_combo.setFixedWidth(230)
         form.addRow("Transition mode:", self._transition_mode_combo)
 
-        transition_note = QLabel(
+        self._gapless_note = QLabel(
+            "Not used: your engine changes wallpapers without a gap, so there is nothing to hide."
+        )
+        self._gapless_note.setWordWrap(True)
+        self._gapless_note.setStyleSheet("color: #888; font-size: 11px;")
+        self._gapless_note.hide()
+        form.addRow("", self._gapless_note)
+
+        self._transition_note = transition_note = QLabel(
             "Auto uses sequential mode on KDE to prevent surface scan-line artifacts "
             "caused by KWin holding the previous frame buffer."
         )
@@ -1052,7 +1070,7 @@ class SettingsTab(QWidget):
         hwaccel_row.addWidget(self._video_hwaccel_combo)
         hwaccel_row.addStretch()
         layout.addLayout(hwaccel_row)
-        hwaccel_note = QLabel("Forces the hardware video decoder used by lwe for video wallpapers.")
+        hwaccel_note = QLabel("What decodes video wallpapers. Auto is right for most PCs. NVDEC only works with NVIDIA cards.")
         hwaccel_note.setStyleSheet("font-size: 11px; color: #888;")
         layout.addWidget(hwaccel_note)
 
@@ -1457,6 +1475,13 @@ class SettingsTab(QWidget):
         form.setLabelAlignment(Qt.AlignmentFlag.AlignRight)
         form.setHorizontalSpacing(16)
         form.setVerticalSpacing(10)
+
+        self._plasma_desktop_chk = QCheckBox("Show desktop icons in front of the wallpaper")
+        form.addRow("Plasma desktop:", self._plasma_desktop_chk)
+        self._plasma_desktop_note = QLabel()
+        self._plasma_desktop_note.setWordWrap(True)
+        self._plasma_desktop_note.setStyleSheet("color: #888; font-size: 11px;")
+        form.addRow("", self._plasma_desktop_note)
 
         self._pywal_source_combo = QComboBox()
         self._pywal_source_combo.addItem("Disabled", userData="disabled")
@@ -2272,6 +2297,7 @@ class SettingsTab(QWidget):
         self._screensaver_enabled_chk.setChecked(s.get("screensaver_enabled", False))
         self._screensaver_timeout_spin.setValue(s.get("screensaver_timeout_minutes", 5))
         self._auto_sddm_update_chk.setChecked(s.get("auto_sddm_update", False))
+        self._plasma_desktop_chk.setChecked(s.get("plasma_desktop_integration", True))
         self._fade_transition_chk.setChecked(s.get("fade_transition", True))
         self._fade_duration_spin.setValue(s.get("fade_duration_ms", 400))
         tm = s.get("transition_mode", "auto")
@@ -2385,6 +2411,7 @@ class SettingsTab(QWidget):
             "screensaver_enabled": self._screensaver_enabled_chk.isChecked(),
             "screensaver_timeout_minutes": self._screensaver_timeout_spin.value(),
             "auto_sddm_update": self._auto_sddm_update_chk.isChecked(),
+            "plasma_desktop_integration": self._plasma_desktop_chk.isChecked(),
             "fade_transition": self._fade_transition_chk.isChecked(),
             "fade_duration_ms": self._fade_duration_spin.value(),
             "transition_mode": self._transition_mode_combo.currentData(),
@@ -2411,7 +2438,8 @@ class SettingsTab(QWidget):
 
     def _save(self) -> None:
         """Write settings to disk and apply changes to the Core Service."""
-        self._settings = self._collect_settings()
+        # Keep what has no control here, like the library folders.
+        self._settings = {**_load_settings(), **self._collect_settings()}
         _save_settings(self._settings)
 
         errors: list[str] = []
@@ -2460,6 +2488,35 @@ class SettingsTab(QWidget):
         super().showEvent(event)
         self._refresh_profiles()
         self._refresh_gpu_info()
+
+    def show_engine_abilities(self, status: dict[str, Any]) -> None:
+        """Show which settings matter with the engine and desktop in use.
+
+        Args:
+            status: What the Core Service's ``GetStatus`` returned.
+        """
+        gapless = bool(status.get("switches_live", False))
+        for widget in (
+            self._fade_transition_chk, self._fade_duration_spin, self._transition_mode_combo,
+        ):
+            widget.setEnabled(not gapless)
+        self._gapless_note.setVisible(gapless)
+        self._transition_note.setVisible(not gapless)
+
+        plasma = status.get("desktop") == "plasma" and status.get("session") == "wayland"
+        running = bool(status.get("running", False))
+        self._plasma_desktop_chk.setEnabled(plasma and (gapless or not running))
+        if not plasma:
+            note = "Only for KDE Plasma on Wayland."
+        elif running and not gapless:
+            note = "Your engine can't do this. Mural's own engine can."
+        else:
+            note = "If off, the wallpaper covers the desktop icons and the right-click menu."
+        self._plasma_desktop_note.setText(note)
+
+    def refresh_monitors(self) -> None:
+        """Show the monitors that are connected now."""
+        self._refresh_monitors()
 
     def set_core_proxy(self, proxy: Any) -> None:
         """Update the Core Service proxy (called when service becomes available).

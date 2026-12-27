@@ -570,6 +570,7 @@ class BackendRunner:
                 if answer.get("ok"):
                     logger.info("Now showing %s on %s", assignment.wallpaper, assignment.monitor)
                     self._shown_options[assignment.monitor] = wanted
+                    self._problem = ""
                     current.append(assignment)
                 elif answer.get("code") == "screens-off":
                     # Nothing to see now. This is asked again once one is back.
@@ -581,6 +582,10 @@ class BackendRunner:
                     logger.error(
                         "Keeping the previous wallpaper on %s, %s can't be loaded: %s",
                         assignment.monitor, assignment.wallpaper, answer.get("error"),
+                    )
+                    self._problem = (
+                        f"{_title(assignment.wallpaper)} can't be shown on {assignment.monitor}. "
+                        "The previous wallpaper stays."
                     )
                     current.append(old)
                 else:
@@ -646,6 +651,11 @@ class BackendRunner:
         """Whether the installed engine can be controlled while it's running."""
         with self._lock:
             return self._engine_has_control()
+
+    @property
+    def problem(self) -> str:
+        """What went wrong with the last change, for people to read. Empty if nothing."""
+        return self._problem
 
     @property
     def switches_live(self) -> bool:
