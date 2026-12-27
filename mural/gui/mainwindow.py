@@ -56,49 +56,44 @@ import threading
 from pathlib import Path
 from typing import Any, ClassVar
 
-from PySide6.QtCore import QSize, Qt, QThread, QTimer
+from PySide6.QtCore import QSignalBlocker, QSize, Qt, QThread, QTimer
 from PySide6.QtCore import Signal
-from PySide6.QtGui import QAction, QColor, QCursor, QIcon, QKeySequence, QPixmap
+from PySide6.QtGui import QAction, QColor, QCursor, QKeySequence, QPalette, QPixmap
 from PySide6.QtWidgets import (
     QApplication,
-    QCheckBox,
     QComboBox,
-    QFileDialog,
     QFrame,
     QHBoxLayout,
     QLabel,
-    QLineEdit,
     QMainWindow,
     QMenu,
     QMessageBox,
     QPushButton,
     QScrollArea,
     QSizePolicy,
-    QSlider,
     QSplitter,
     QStackedWidget,
     QStatusBar,
-    QTabBar,
-    QToolBar,
     QToolTip,
     QVBoxLayout,
     QWidget,
 )
 
+from mural.backend import discovery
+from mural.core import options
 from mural.gui.fade_overlay import FadeOverlay
 from mural.gui.library_tab import LibraryTab
+from mural.gui.options_panel import OptionsPanel, PositionPreview
 from mural.gui.platform_tab import PlatformTab
 from mural.gui.playlist_tab import PlaylistTab
 from mural.gui.settings_tab import SettingsTab
 from mural.gui.wallpaper_card import WallpaperInfo
+from mural.utils.properties import resolve
 
-_PREVIEW_MIN_W = 280
-_PREVIEW_MAX_W = 380
-_THUMB_MAX_H   = 200
+_PREVIEW_MIN_W = 320
+_PREVIEW_MAX_W = 460
 _WIN_MIN_W     = 1100
 _WIN_MIN_H     = 680
-
-_SPEED_STEPS = [0.25, 0.5, 0.75, 1.0, 1.25, 1.5, 1.75, 2.0]
 
 _SUPPRESS_PREVIEW_STDERR = {
     "GLFW error 65548",
@@ -159,7 +154,8 @@ class _PreviewPanel(QWidget):
         parent: Optional Qt parent.
     """
 
-    scaling_changed: ClassVar[Signal] = Signal(str)
+    # The wallpaper whose saved options changed.
+    options_changed: ClassVar[Signal] = Signal(str)
     applied: ClassVar[Signal] = Signal()
 
     def __init__(
@@ -175,9 +171,9 @@ class _PreviewPanel(QWidget):
         self._current_palette: list[str] = []
         self._palette_gen: int = 0
         self._active_worker: _PaletteWorker | None = None
-        self._current_props: list = []
-        self._prop_widgets: list = []
-        self._props_expanded: bool = False
+        self._engine: dict[str, Any] = {}
+        # The real size of a wallpaper is only known once the engine has shown it.
+        self._picture_sizes: dict[str, QSize] = {}
         self._preview_proc: subprocess.Popen | None = None
 
         self.setMinimumWidth(_PREVIEW_MIN_W)
@@ -202,17 +198,22 @@ class _PreviewPanel(QWidget):
         layout.setContentsMargins(12, 12, 12, 12)
         layout.setSpacing(10)
 
-        # Thumbnail
-        self._thumb_label = QLabel()
-        self._thumb_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        self._thumb_label.setFixedHeight(_THUMB_MAX_H)
-        self._thumb_label.setStyleSheet(
-            "background: #1A1A1A; border-radius: 6px;"
-        )
-        self._thumb_label.setSizePolicy(
-            QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed
-        )
-        layout.addWidget(self._thumb_label)
+        # Where the wallpaper is on its monitor
+        self._position = PositionPreview()
+        layout.addWidget(self._position)
+
+        # Everything between the picture and the buttons can be longer than the window.
+        outer = layout
+        content = QWidget()
+        layout = QVBoxLayout(content)
+        layout.setContentsMargins(0, 0, 8, 0)
+        layout.setSpacing(10)
+        scroll = QScrollArea()
+        scroll.setWidget(content)
+        scroll.setWidgetResizable(True)
+        scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        scroll.setFrameShape(QFrame.Shape.NoFrame)
+        outer.addWidget(scroll, 1)
 
         # Metadata
         meta_frame = QFrame()
@@ -223,8 +224,8 @@ class _PreviewPanel(QWidget):
 
         self._name_label = QLabel()
         self._name_label.setWordWrap(True)
-        self._name_label.setStyleSheet("font-size: 14px; font-weight: bold;")
-        meta_layout.addWidget(self._name_label)
+        self._name_label.setStyleSheet("font-size: 14px; font-weight: bold; color: #e0e0e0;")
+        layout.addWidget(self._name_label)
 
         self._type_label  = _meta_row("Type:", "")
         self._author_label = _meta_row("Author:", "")
@@ -274,33 +275,31 @@ class _PreviewPanel(QWidget):
         self._colors_row.hide()
         meta_layout.addWidget(self._colors_row)
 
+        self._options = OptionsPanel(self._position)
+        self._options.changed.connect(self._on_options_changed)
+        layout.addWidget(self._options)
         layout.addWidget(meta_frame)
-
-        self._speed_section = self._build_speed_section()
-        layout.addWidget(self._speed_section)
-
-        self._loop_section = self._build_loop_section()
-        layout.addWidget(self._loop_section)
-
-        self._props_section = self._build_props_section()
-        layout.addWidget(self._props_section)
 
         self._np_widget = self._build_now_playing_widget()
         layout.addWidget(self._np_widget)
 
         layout.addStretch()
+        layout = outer
 
         # Preview button
         self._preview_btn = QPushButton("▶ Preview")
         self._preview_btn.setFixedHeight(30)
         self._preview_btn.setEnabled(False)
         self._preview_btn.setStyleSheet(
-            "QPushButton { border: 1px solid #555; border-radius: 4px; background: transparent; }"
+            "QPushButton { border: 1px solid #555; border-radius: 4px; background: transparent;"
+            " color: #e0e0e0; }"
             "QPushButton:hover { border-color: #888; background: #2a2a2a; }"
             "QPushButton:disabled { color: #555; border-color: #333; }"
         )
         self._preview_btn.clicked.connect(self._on_preview_clicked)
-        layout.addWidget(self._preview_btn)
+        small_buttons = QHBoxLayout()
+        small_buttons.addWidget(self._preview_btn)
+        layout.addLayout(small_buttons)
 
         # Separator
         sep = QFrame()
@@ -316,49 +315,12 @@ class _PreviewPanel(QWidget):
         self._monitor_combo.setSizePolicy(
             QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed
         )
-        self._monitor_combo.currentTextChanged.connect(self._refresh_monitor_res)
+        self._monitor_combo.currentTextChanged.connect(self._on_monitor_changed)
         monitor_row.addWidget(self._monitor_combo, 1)
         self._monitor_res_label = QLabel()
         self._monitor_res_label.setStyleSheet("font-size: 11px; color: #555;")
         monitor_row.addWidget(self._monitor_res_label)
         layout.addLayout(monitor_row)
-
-        scaling_row = QHBoxLayout()
-        scaling_row.addWidget(QLabel("Scaling:"))
-        self._scaling_combo = QComboBox()
-        self._scaling_combo.setFixedHeight(28)
-        self._scaling_combo.setSizePolicy(
-            QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed
-        )
-        self._scaling_combo.addItem("Default", "default")
-        self._scaling_combo.addItem("Stretch", "stretch")
-        self._scaling_combo.addItem("Fit", "fit")
-        self._scaling_combo.addItem("Fill", "fill")
-        self._scaling_combo.currentIndexChanged.connect(self._on_scaling_changed)
-        scaling_row.addWidget(self._scaling_combo, 1)
-        _hint_btn = QPushButton("?")
-        _hint_btn.setFixedSize(20, 20)
-        _hint_btn.setFlat(True)
-        _hint_btn.setStyleSheet(
-            "QPushButton { font-size: 11px; color: #888; border: 1px solid #444;"
-            " border-radius: 10px; }"
-            "QPushButton:hover { color: #ccc; border-color: #666; }"
-        )
-        _hint_btn.setToolTip(
-            "If the wallpaper appears zoomed or cropped, try:\n"
-            "  Fill — crops edges to fill the screen (most common fix)\n"
-            "  Fit — shows the full wallpaper with letterbox bars\n"
-            "  Stretch — stretches to fill (may distort)\n"
-            "  Default — uses the wallpaper's built-in scaling"
-        )
-        scaling_row.addWidget(_hint_btn)
-        layout.addLayout(scaling_row)
-
-        self._scaling_note = QLabel()
-        self._scaling_note.setWordWrap(True)
-        self._scaling_note.setStyleSheet("font-size: 11px; color: #FFB74D;")
-        self._scaling_note.hide()
-        layout.addWidget(self._scaling_note)
 
         # Action buttons
         self._apply_btn = QPushButton("Set as Wallpaper")
@@ -376,94 +338,7 @@ class _PreviewPanel(QWidget):
         self._open_btn.setFixedHeight(30)
         self._open_btn.hide()
         self._open_btn.clicked.connect(self._on_open_folder)
-        layout.addWidget(self._open_btn)
-
-    def _build_speed_section(self) -> QWidget:
-        """Build the speed note widget (replaces the old speed slider)."""
-        w = QWidget()
-        h = QHBoxLayout(w)
-        h.setContentsMargins(0, 2, 0, 2)
-        h.setSpacing(4)
-        note = QLabel(
-            "Speed control: available for wallpapers with a Playback Rate property. "
-            "See Properties below."
-        )
-        note.setWordWrap(True)
-        note.setStyleSheet("font-size: 10px; color: #666;")
-        h.addWidget(note)
-        h.addStretch()
-        w.hide()
-        return w
-
-    def _build_loop_section(self) -> QWidget:
-        """Build the per-wallpaper loop mode combo (video only)."""
-        w = QWidget()
-        h = QHBoxLayout(w)
-        h.setContentsMargins(0, 2, 0, 2)
-        h.setSpacing(6)
-
-        loop_lbl = QLabel("Loop:")
-        loop_lbl.setStyleSheet("font-size: 12px; color: #ccc;")
-        loop_lbl.setFixedWidth(44)
-        h.addWidget(loop_lbl)
-
-        self._loop_combo = QComboBox()
-        self._loop_combo.addItem("Default (loop)", "default")
-        self._loop_combo.addItem("No loop", "no_loop")
-        self._loop_combo.addItem("Ping-pong", "ping_pong")
-        self._loop_combo.setFixedWidth(150)
-        h.addWidget(self._loop_combo)
-        h.addStretch()
-
-        self._loop_combo.currentIndexChanged.connect(self._on_loop_changed)
-
-        w.hide()
-        return w
-
-    def _build_props_section(self) -> QWidget:
-        """Build and return the collapsible properties panel widget."""
-        w = QWidget()
-        v = QVBoxLayout(w)
-        v.setContentsMargins(0, 0, 0, 0)
-        v.setSpacing(4)
-
-        self._props_toggle_btn = QPushButton("▶ Properties")
-        self._props_toggle_btn.setFlat(True)
-        self._props_toggle_btn.setStyleSheet(
-            "QPushButton { font-size: 12px; color: #aaa; text-align: left;"
-            " padding: 0; border: none; background: transparent; }"
-            "QPushButton:hover { color: #ddd; }"
-        )
-        self._props_toggle_btn.setCursor(Qt.CursorShape.PointingHandCursor)
-        self._props_toggle_btn.clicked.connect(self._toggle_properties)
-        v.addWidget(self._props_toggle_btn)
-
-        self._props_content = QWidget()
-        self._props_content_layout = QVBoxLayout(self._props_content)
-        self._props_content_layout.setContentsMargins(4, 4, 4, 4)
-        self._props_content_layout.setSpacing(6)
-
-        self._props_scroll = QScrollArea()
-        self._props_scroll.setWidget(self._props_content)
-        self._props_scroll.setWidgetResizable(True)
-        self._props_scroll.setMaximumHeight(160)
-        self._props_scroll.setFrameShape(QFrame.Shape.StyledPanel)
-        self._props_scroll.setStyleSheet(
-            "QScrollArea { background: #141420; border: 1px solid #2a2a2a;"
-            " border-radius: 4px; }"
-        )
-        self._props_scroll.hide()
-        v.addWidget(self._props_scroll)
-
-        self._props_reset_btn = QPushButton("↺ Reset to defaults")
-        self._props_reset_btn.setFixedHeight(24)
-        self._props_reset_btn.setStyleSheet("font-size: 11px;")
-        self._props_reset_btn.clicked.connect(self._on_props_reset)
-        self._props_reset_btn.hide()
-        v.addWidget(self._props_reset_btn)
-
-        w.hide()
-        return w
+        small_buttons.addWidget(self._open_btn)
 
     # ------------------------------------------------------------------
     # Public API
@@ -478,18 +353,7 @@ class _PreviewPanel(QWidget):
         self._current_info = info
         self._kill_preview()
 
-        # Thumbnail
-        if info.thumbnail_path and Path(info.thumbnail_path).exists():
-            px = QPixmap(info.thumbnail_path).scaled(
-                self._thumb_label.width(),
-                _THUMB_MAX_H,
-                Qt.AspectRatioMode.KeepAspectRatio,
-                Qt.TransformationMode.SmoothTransformation,
-            )
-            self._thumb_label.setPixmap(px)
-        else:
-            self._thumb_label.setPixmap(QPixmap())
-            self._thumb_label.setText("No preview")
+        self._position.show_picture(info.thumbnail_path)
 
         # Metadata labels
         self._name_label.setText(info.name or "Untitled")
@@ -524,16 +388,7 @@ class _PreviewPanel(QWidget):
         if info.thumbnail_path and Path(info.thumbnail_path).exists():
             self._start_palette_extraction(info.thumbnail_path)
 
-        self._load_properties(info)
-        self._load_speed_loop(info)
-        self._load_scaling(info)
-        if info.aspect_mismatch:
-            self._scaling_note.setText(
-                "Designed for a different aspect ratio — try 'Fill' if it appears zoomed."
-            )
-            self._scaling_note.show()
-        else:
-            self._scaling_note.hide()
+        self._load_options()
 
     def refresh_monitors(self) -> None:
         """Re-query the Core Service for the current monitor list."""
@@ -647,8 +502,7 @@ class _PreviewPanel(QWidget):
         self._np_widget.show()
 
     def _show_empty_state(self) -> None:
-        self._thumb_label.setPixmap(QPixmap())
-        self._thumb_label.setText("Select a wallpaper")
+        self._position.show_text("Select a wallpaper")
         self._name_label.setText("")
         for lbl in (self._type_label, self._author_label,
                     self._res_label, self._size_label, self._tags_label,
@@ -661,11 +515,7 @@ class _PreviewPanel(QWidget):
         self._colors_row.hide()
         self._current_palette = []
         self._compat_label.hide()
-        self._props_section.hide()
-        self._speed_section.hide()
-        self._loop_section.hide()
-        self._scaling_note.hide()
-        self._current_props = []
+        self._options.hide()
 
     def _kill_preview(self) -> None:
         """Terminate a running lwe preview process, if any."""
@@ -689,7 +539,7 @@ class _PreviewPanel(QWidget):
             return
         try:
             self._preview_proc = subprocess.Popen(
-                [str(binary), "--window", "0x0x1280x720", self._current_info.path],
+                [str(binary), "--window", "0x0x1280x720", *self._preview_arguments()],
                 stderr=subprocess.PIPE,
             )
             threading.Thread(
@@ -700,6 +550,17 @@ class _PreviewPanel(QWidget):
         except OSError as exc:
             QMessageBox.critical(self, "Preview Error", str(exc))
 
+    def _preview_arguments(self) -> list[str]:
+        """The wallpaper, with the options chosen for this monitor."""
+        path = self._current_info.path
+        project = resolve(path)
+        chosen = options.load(path, self.selected_monitor())
+        properties = {**project.properties, **chosen.properties}
+        return [
+            *(word for key, value in properties.items() for word in ("--set-property", f"{key}={value}")),
+            project.path,
+        ]
+
     def closeEvent(self, event) -> None:  # type: ignore[override]
         """Kill preview process on panel destruction."""
         self._kill_preview()
@@ -708,6 +569,13 @@ class _PreviewPanel(QWidget):
     def _refresh_monitor_list(self) -> None:
         """Re-populate the monitor combo from the Core Service."""
         current = self._monitor_combo.currentText()
+        with QSignalBlocker(self._monitor_combo):
+            self._fill_monitor_list(current)
+        self._refresh_monitor_res()
+        if self._monitor_combo.currentText() != current:
+            self._load_options()
+
+    def _fill_monitor_list(self, current: str) -> None:
         self._monitor_combo.clear()
 
         monitors: list[str] = []
@@ -729,8 +597,6 @@ class _PreviewPanel(QWidget):
         if idx >= 0:
             self._monitor_combo.setCurrentIndex(idx)
 
-        self._refresh_monitor_res()
-
     def _refresh_monitor_res(self, monitor_name: str | None = None) -> None:
         """Show the pixel resolution of the currently selected monitor."""
         if monitor_name is None:
@@ -743,323 +609,69 @@ class _PreviewPanel(QWidget):
         self._monitor_res_label.setText("")
 
     # ------------------------------------------------------------------
-    # Properties panel
+    # Options
     # ------------------------------------------------------------------
 
-    def _load_properties(self, info: WallpaperInfo) -> None:
-        """Parse properties from project.json and refresh the properties panel."""
-        from mural.utils.properties import parse_properties, load_overrides
+    def selected_monitor(self) -> str:
+        """The monitor chosen here, or an empty text if there is none."""
+        name = self._monitor_combo.currentText()
+        return "" if name.startswith("(") else name
 
-        if info.type.lower() != "scene":
-            self._props_section.hide()
-            self._current_props = []
+    def set_engine(self, engine: dict[str, Any]) -> None:
+        """Only offer what the engine in use can do."""
+        if engine != self._engine:
+            self._engine = engine
+            self._options.set_engine(engine)
+
+    def _on_monitor_changed(self, _name: str) -> None:
+        self._refresh_monitor_res()
+        self._load_options()
+
+    def _load_options(self) -> None:
+        """Show the options of this wallpaper on the chosen monitor."""
+        info = self._current_info
+        if info is None:
             return
-
-        proj = Path(info.path) / "project.json"
-        if not proj.exists():
-            self._props_section.hide()
-            self._current_props = []
+        available = info.source != "platform" or Path(info.path).exists()
+        self._options.setVisible(available)
+        if not available:
+            self._position.set_editable(False)
             return
+        self._options.show_wallpaper(info.path, info.type.lower(), self.selected_monitor())
+        self._options.set_engine(self._engine)
+        self.refresh_size()
 
-        props = parse_properties(str(proj))
-        if not props:
-            self._props_section.hide()
-            self._current_props = []
+    def refresh_size(self) -> None:
+        """Ask how large the wallpaper and its monitor are."""
+        info, monitor = self._current_info, self.selected_monitor()
+        if info is None:
             return
-
-        self._current_props = props
-        overrides = load_overrides(info.path)
-        self._rebuild_prop_widgets(overrides)
-
-        arrow = "▼" if self._props_expanded else "▶"
-        self._props_toggle_btn.setText(f"{arrow} Properties ({len(props)})")
-        self._props_section.show()
-
-    def _rebuild_prop_widgets(self, overrides: dict) -> None:
-        """Clear and repopulate the scroll area with property widgets."""
-        while self._props_content_layout.count():
-            item = self._props_content_layout.takeAt(0)
-            if item and item.widget():
-                item.widget().deleteLater()
-        self._prop_widgets = []
-
-        for prop in self._current_props:
-            current_val = overrides.get(prop.key, prop.value)
-            widget = self._build_prop_widget(prop, current_val)
-            self._props_content_layout.addWidget(widget)
-            self._prop_widgets.append((prop, widget))
-
-    def _build_prop_widget(self, prop, current_value: str) -> QWidget:
-        """Return a widget appropriate for *prop*'s type."""
-        if prop.type == "bool":
-            chk = QCheckBox(prop.label + (" *" if prop.condition else ""))
-            if prop.condition:
-                chk.setStyleSheet("font-size: 12px; color: #999;")
-                chk.setToolTip(f"Conditional: {prop.condition}")
-            else:
-                chk.setStyleSheet("font-size: 12px; color: #ccc;")
-            chk.setChecked(current_value not in ("0", "false", ""))
-            chk.toggled.connect(
-                lambda checked, p=prop: self._on_prop_changed(p, "1" if checked else "0")
-            )
-            return chk
-
-        if prop.type == "slider":
-            container = QWidget()
-            vbox = QVBoxLayout(container)
-            vbox.setContentsMargins(0, 0, 0, 2)
-            vbox.setSpacing(2)
-
-            _is_playback = any(kw in prop.key.lower() for kw in ("rate", "speed", "playback"))
-            _cond_suffix = " *" if prop.condition else ""
-            lbl_row = QHBoxLayout()
-            _base_lbl = ("⚡ Playback Rate" if _is_playback else prop.label) + _cond_suffix
-            lbl = QLabel(_base_lbl)
-            if _is_playback:
-                lbl.setStyleSheet("font-size: 12px; color: #80DEEA; font-weight: bold;")
-            elif prop.condition:
-                lbl.setStyleSheet("font-size: 12px; color: #999;")
-            else:
-                lbl.setStyleSheet("font-size: 12px; color: #ccc;")
-            if prop.condition:
-                lbl.setToolTip(f"Conditional: {prop.condition}")
-            val_lbl = QLabel()
-            val_lbl.setStyleSheet("font-size: 11px; color: #aaa;")
-            val_lbl.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
-            lbl_row.addWidget(lbl)
-            lbl_row.addWidget(val_lbl)
-            vbox.addLayout(lbl_row)
-
-            step = max(prop.step, 1e-6)
-            rng = max(1, round((prop.max_val - prop.min_val) / step))
-            slider = QSlider(Qt.Orientation.Horizontal)
-            slider.setRange(0, rng)
+        if self._core and monitor:
             try:
-                curr_f = float(current_value)
-            except (ValueError, TypeError):
-                curr_f = prop.min_val
-            curr_step = max(0, min(rng, round((curr_f - prop.min_val) / step)))
-            slider.setValue(curr_step)
-            val_lbl.setText(f"{curr_f:.2f}")
-
-            def _on_slide(v_int, p=prop, lbl=val_lbl):
-                actual = p.min_val + v_int * max(p.step, 1e-6)
-                lbl.setText(f"{actual:.2f}")
-                self._on_prop_changed(p, f"{actual:.4f}")
-
-            slider.valueChanged.connect(_on_slide)
-            vbox.addWidget(slider)
-            return container
-
-        if prop.type == "color":
-            container = QWidget()
-            h = QHBoxLayout(container)
-            h.setContentsMargins(0, 0, 0, 0)
-            lbl = QLabel((prop.label + (" *" if prop.condition else "")) + ":")
-            lbl.setStyleSheet("font-size: 12px; color: #999;" if prop.condition else "font-size: 12px; color: #ccc;")
-            if prop.condition:
-                lbl.setToolTip(f"Conditional: {prop.condition}")
-            h.addWidget(lbl)
-            btn = QPushButton()
-            btn.setFixedSize(56, 22)
-            btn.setStyleSheet(
-                f"background-color: {current_value};"
-                "border: 1px solid #555; border-radius: 3px;"
-            )
-            color_ref = [current_value]
-
-            def _on_color(_c=False, p=prop, b=btn, ref=color_ref):
-                from PySide6.QtWidgets import QColorDialog
-                dlg = QColorDialog(QColor(ref[0]), self)
-                if dlg.exec():
-                    hex_c = dlg.currentColor().name()
-                    ref[0] = hex_c
-                    b.setStyleSheet(
-                        f"background-color: {hex_c};"
-                        "border: 1px solid #555; border-radius: 3px;"
-                    )
-                    self._on_prop_changed(p, hex_c)
-
-            btn.clicked.connect(_on_color)
-            h.addWidget(btn)
-            h.addStretch()
-            return container
-
-        if prop.type == "combo":
-            container = QWidget()
-            h = QHBoxLayout(container)
-            h.setContentsMargins(0, 0, 0, 0)
-            lbl = QLabel((prop.label + (" *" if prop.condition else "")) + ":")
-            lbl.setStyleSheet("font-size: 12px; color: #999;" if prop.condition else "font-size: 12px; color: #ccc;")
-            if prop.condition:
-                lbl.setToolTip(f"Conditional: {prop.condition}")
-            h.addWidget(lbl)
-            combo = QComboBox()
-            combo.setStyleSheet("font-size: 12px;")
-            for opt in prop.options:
-                combo.addItem(opt)
-            try:
-                idx = int(current_value)
-            except (ValueError, TypeError):
-                idx = 0
-            if 0 <= idx < combo.count():
-                combo.setCurrentIndex(idx)
-            combo.currentIndexChanged.connect(
-                lambda i, p=prop: self._on_prop_changed(p, str(i))
-            )
-            h.addWidget(combo, 1)
-            return container
-
-        if prop.type == "texture":
-            container = QWidget()
-            h = QHBoxLayout(container)
-            h.setContentsMargins(0, 0, 0, 0)
-            lbl = QLabel((prop.label + (" *" if prop.condition else "")) + ":")
-            lbl.setStyleSheet("font-size: 12px; color: #999;" if prop.condition else "font-size: 12px; color: #ccc;")
-            if prop.condition:
-                lbl.setToolTip(f"Conditional: {prop.condition}")
-            h.addWidget(lbl)
-            btn = QPushButton(Path(current_value).name if current_value else "Choose Image…")
-            btn.setStyleSheet("font-size: 11px; text-align: left;")
-
-            def _on_choose(_c=False, p=prop, b=btn):
-                path, _ = QFileDialog.getOpenFileName(
-                    self, f"Choose image for {p.label}", "",
-                    "Images (*.png *.jpg *.jpeg *.gif *.bmp *.webp)",
-                )
-                if path:
-                    b.setText(Path(path).name)
-                    self._on_prop_changed(p, path)
-
-            btn.clicked.connect(_on_choose)
-            h.addWidget(btn, 1)
-            return container
-
-        # text (fallback)
-        container = QWidget()
-        h = QHBoxLayout(container)
-        h.setContentsMargins(0, 0, 0, 0)
-        lbl = QLabel((prop.label + (" *" if prop.condition else "")) + ":")
-        lbl.setStyleSheet("font-size: 12px; color: #999;" if prop.condition else "font-size: 12px; color: #ccc;")
-        if prop.condition:
-            lbl.setToolTip(f"Conditional: {prop.condition}")
-        h.addWidget(lbl)
-        edit = QLineEdit(current_value)
-        edit.setStyleSheet("font-size: 12px;")
-        edit.setFixedHeight(24)
-        edit.editingFinished.connect(
-            lambda p=prop, e=edit: self._on_prop_changed(p, e.text())
-        )
-        h.addWidget(edit, 1)
-        return container
-
-    def _on_prop_changed(self, prop, value: str) -> None:
-        """Persist the override; live-reload if this wallpaper is active and
-        the property supports it, otherwise fall back to a full restart."""
-        if not self._current_info:
-            return
-        from mural.utils.properties import load_overrides, save_overrides
-        overrides = load_overrides(self._current_info.path)
-        overrides[prop.key] = value
-        save_overrides(self._current_info.path, overrides)
-
-        if not self._core:
-            return
-
-        try:
-            reloaded = self._core.ReloadWallpaperProperties(self._current_info.path)
-        except Exception:
-            reloaded = False
-
-        if not reloaded:
-            self._reapply_current()
-
-    def _load_speed_loop(self, info) -> None:
-        """Load saved loop_mode override and update the loop widget."""
-        self._speed_section.show()
-
-        from mural.utils.properties import load_overrides
-        loop_mode = load_overrides(info.path).get("loop_mode", "default")
-        if info.type.lower() == "video":
-            idx = self._loop_combo.findData(loop_mode)
-            self._loop_combo.blockSignals(True)
-            self._loop_combo.setCurrentIndex(max(0, idx))
-            self._loop_combo.blockSignals(False)
-            self._loop_section.show()
-        else:
-            self._loop_section.hide()
-
-    def _on_loop_changed(self, _index: int) -> None:
-        if not self._current_info:
-            return
-        loop_mode = self._loop_combo.currentData()
-        from mural.utils.properties import load_overrides, save_overrides
-        overrides = load_overrides(self._current_info.path)
-        if loop_mode == "default":
-            overrides.pop("loop_mode", None)
-        else:
-            overrides["loop_mode"] = loop_mode
-        save_overrides(self._current_info.path, overrides)
-        self._reapply_current()
-
-    def _load_scaling(self, info: WallpaperInfo) -> None:
-        """Load saved scaling override for *info* and sync the combo without triggering a save."""
-        from mural.utils.properties import load_overrides
-        scaling = load_overrides(info.path).get("scaling", "default")
-        self._scaling_combo.blockSignals(True)
-        idx = self._scaling_combo.findData(scaling)
-        self._scaling_combo.setCurrentIndex(max(0, idx))
-        self._scaling_combo.blockSignals(False)
-
-    def _on_scaling_changed(self, _index: int) -> None:
-        """Persist the scaling selection and reapply if this wallpaper is active."""
-        if not self._current_info:
-            return
-        scaling = self._scaling_combo.currentData()
-        from mural.utils.properties import load_overrides, save_overrides
-        overrides = load_overrides(self._current_info.path)
-        if scaling == "default":
-            overrides.pop("scaling", None)
-        else:
-            overrides["scaling"] = scaling
-        save_overrides(self._current_info.path, overrides)
-        self.scaling_changed.emit(self._current_info.path)
-        self._reapply_current()
-
-    def _on_props_reset(self) -> None:
-        """Clear all overrides for the current wallpaper and restart lwe."""
-        if not self._current_info:
-            return
-        from mural.utils.properties import save_overrides
-        save_overrides(self._current_info.path, {})
-        self._rebuild_prop_widgets({})
-        self._reapply_current()
-
-    def _toggle_properties(self) -> None:
-        self._props_expanded = not self._props_expanded
-        self._props_scroll.setVisible(self._props_expanded)
-        self._props_reset_btn.setVisible(self._props_expanded)
-        arrow = "▼" if self._props_expanded else "▶"
-        n = len(self._current_props)
-        self._props_toggle_btn.setText(f"{arrow} Properties ({n})")
-
-    def _reapply_current(self) -> None:
-        """Call SetWallpaper for every monitor that is currently showing this wallpaper."""
-        if not self._core or not self._current_info:
-            return
-        path = self._current_info.path
-        from mural.utils.properties import load_overrides
-        scaling = load_overrides(path).get("scaling", "default")
-        try:
-            monitors = list(self._core.GetMonitors())
-        except Exception:
-            return
-        for monitor in monitors:
-            try:
-                if self._core.GetCurrentWallpaper(monitor) == path:
-                    self._core.SetWallpaper(monitor, path, scaling)
+                if self._core.GetCurrentWallpaper(monitor) == info.path:
+                    size = list(self._core.GetPictureSize(monitor))
+                    if len(size) == 2:
+                        self._picture_sizes[info.path] = QSize(*size)
             except Exception:
-                pass
+                logger.debug("Could not ask for the wallpaper's size", exc_info=True)
+        screen = next(
+            (s.geometry().size() * s.devicePixelRatio()
+             for s in QApplication.screens() if s.name() == monitor),
+            QSize(1920, 1080),
+        )
+        self._position.set_sizes(
+            self._picture_sizes.get(info.path) or _size(info.resolution) or QSize(1920, 1080), screen
+        )
+
+    def _on_options_changed(self, monitor: str, path: str) -> None:
+        """Options were saved. Show them if the wallpaper is on that monitor."""
+        self.options_changed.emit(path)
+        if not self._core or not monitor:
+            return
+        try:
+            self._core.ApplyOptions(monitor, path)
+        except Exception:
+            logger.warning("Could not apply the options", exc_info=True)
 
     # ------------------------------------------------------------------
     # Palette helpers
@@ -1158,7 +770,8 @@ class _PreviewPanel(QWidget):
             return
 
         self._kill_preview()
-        scaling = self._scaling_combo.currentData()
+        self._options.flush()
+        scaling = self._options.display()["scaling"]
 
         from mural.gui.settings_tab import _load_settings as _ls
         _st = _ls()
@@ -1173,7 +786,10 @@ class _PreviewPanel(QWidget):
         def _do_set() -> None:
             try:
                 ok = self._core.SetWallpaper(monitor, path, scaling)
-                if not ok:
+                if not ok and not Path(path).exists():
+                    QMessageBox.warning(self, "Apply Failed",
+                                        "This wallpaper was deleted or moved.")
+                elif not ok:
                     QMessageBox.warning(self, "Apply Failed",
                                         "The Core Service could not apply the wallpaper.\n"
                                         "Check that linux-wallpaperengine is installed.")
@@ -1231,6 +847,32 @@ def _set_meta(label: QLabel, key: str, value: str) -> None:
         label.show()
     else:
         label.hide()
+
+
+def _dark_palette() -> QPalette:
+    """Readable on the panel's dark background, also if the desktop is light."""
+    palette = QPalette(QColor("#2b2b2b"), QColor("#141414"))
+    for role, colour in (
+        (QPalette.ColorRole.Base, "#383838"), (QPalette.ColorRole.Highlight, "#2979FF"),
+        (QPalette.ColorRole.PlaceholderText, "#888888"),
+    ):
+        palette.setColor(role, QColor(colour))
+    for role in (
+        QPalette.ColorRole.WindowText, QPalette.ColorRole.Text, QPalette.ColorRole.ButtonText,
+        QPalette.ColorRole.HighlightedText,
+    ):
+        palette.setColor(role, QColor("#e0e0e0"))
+        palette.setColor(QPalette.ColorGroup.Disabled, role, QColor("#777777"))
+    return palette
+
+
+def _size(resolution: str) -> QSize | None:
+    """The size in a text like ``"3840x2160"``."""
+    try:
+        width, height = (int(part) for part in resolution.lower().split("x"))
+    except ValueError:
+        return None
+    return QSize(width, height)
 
 
 def _fmt_size(size_bytes: int) -> str:
@@ -1333,7 +975,9 @@ class MainWindow(QMainWindow):
         )
         preview_frame = QFrame()
         preview_frame.setFrameShape(QFrame.Shape.NoFrame)
-        preview_frame.setStyleSheet("background: #141414; border-left: 1px solid #2a2a2a;")
+        # A style sheet here would keep the colours from reaching the controls.
+        preview_frame.setAutoFillBackground(True)
+        preview_frame.setPalette(_dark_palette())
         pf_layout = QVBoxLayout(preview_frame)
         pf_layout.setContentsMargins(0, 0, 0, 0)
         pf_layout.addWidget(self._preview)
@@ -1447,6 +1091,7 @@ class MainWindow(QMainWindow):
     def _connect_signals(self) -> None:
         # Loading takes a moment, and only then it's known whether it worked.
         self._preview.applied.connect(lambda: QTimer.singleShot(2500, self._update_status_bar))
+        self._preview.applied.connect(lambda: QTimer.singleShot(2500, self._preview.refresh_size))
 
         # Both content tabs feed the same preview panel.
         self._library_tab.wallpaper_selected.connect(self._preview.show_wallpaper)
@@ -1460,8 +1105,8 @@ class MainWindow(QMainWindow):
         # Downloaded platform wallpaper → refresh local library.
         self._platform_tab.wallpaper_downloaded.connect(self._on_download_complete)
 
-        # Scaling override saved → refresh the library card indicator.
-        self._preview.scaling_changed.connect(self._library_tab.refresh_card_indicators)
+        # Options saved → refresh the library card indicator.
+        self._preview.options_changed.connect(self._library_tab.refresh_card_indicators)
 
         # Settings saved → propagate to service and preview panel.
         self._settings_tab.settings_saved.connect(self._on_settings_saved)
@@ -1532,7 +1177,7 @@ class MainWindow(QMainWindow):
     # ------------------------------------------------------------------
 
     def _on_quick_apply(self, info: WallpaperInfo) -> None:
-        """Apply *info* immediately to the primary monitor on double-click."""
+        """Apply *info* immediately to the chosen monitor on double-click."""
         if not self._core:
             return
         try:
@@ -1540,11 +1185,12 @@ class MainWindow(QMainWindow):
         except Exception:
             return
         if monitors:
+            monitor = self._preview.selected_monitor() or monitors[0]
             try:
-                self._core.SetWallpaper(monitors[0], info.path, "default")
+                self._core.SetWallpaper(monitor, info.path, options.scaling(info.path, monitor))
                 QTimer.singleShot(2500, self._update_status_bar)
                 self.statusBar().showMessage(
-                    f"Applied '{info.name}' to {monitors[0]}", 4000
+                    f"Applied '{info.name}' to {monitor}", 4000
                 )
             except Exception as exc:
                 self.statusBar().showMessage(f"Apply failed: {exc}", 5000)
@@ -1636,6 +1282,8 @@ class MainWindow(QMainWindow):
                 running = bool(status.get("running", False))
                 paused = bool(status.get("paused", False))
                 about = json.loads(status.get("engine", "{}"))
+                discovery.remember_engine(about.get("path", ""))
+                self._preview.set_engine(about)
                 engine = f"\nEngine: {about.get('name') or 'unknown'} {about.get('version', '')}"
                 self.pause_action.setEnabled(True)
                 self.pause_action.setChecked(bool(status.get("paused_by_user", False)))

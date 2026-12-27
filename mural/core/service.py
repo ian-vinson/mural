@@ -57,6 +57,7 @@ from mural.adapters.plasma_windows import PlasmaWindows, Windows
 from mural.backend.discovery import DiscoveryResult, discover, find_lwe_binary
 from mural.backend.runner import RUNTIME_DIR, BackendRunner, WallpaperAssignment
 from mural.config import config as _cfg, DOWNLOAD_DIR
+from mural.core import options
 from mural.core.playlist import Playlist, PlaylistStore
 from mural.core.monitor_manager import MonitorManager
 from mural.core.profiles import ProfileStore
@@ -88,12 +89,14 @@ class IMuralCore:
         """Apply a wallpaper to a named monitor with optional scaling mode."""
         ...
 
-    def ReloadWallpaperProperties(self, path: Str) -> Bool:
-        """Live-reload real property overrides for *path* if it's the
-        currently active wallpaper on any monitor. Returns False if lwe
-        isn't running, path isn't currently assigned, or the push failed
-        for any reason — callers should fall back to SetWallpaper (full
-        restart) in that case."""
+    def ApplyOptions(self, monitor: Str, path: Str) -> Bool:
+        """Show the options saved for *path* on *monitor* now. Returns
+        ``False`` if another wallpaper is there, so there's nothing to do."""
+        ...
+
+    def GetPictureSize(self, monitor: Str) -> List[Int]:
+        """Width and height of the wallpaper's own picture on *monitor*, or
+        an empty list if the engine doesn't know."""
         ...
 
     def MovePointer(
@@ -365,6 +368,7 @@ class MuralCoreService(IMuralCore):
             video_hwaccel=str(_cfg.get("video_hwaccel", "auto")),
             on_running_changed=self._on_engine_running_changed,
             on_screens_changed=self._on_screens_changed,
+            on_wallpaper_failed=self._on_wallpaper_failed,
         )
 
     # ------------------------------------------------------------------
@@ -438,7 +442,7 @@ class MuralCoreService(IMuralCore):
             return False
 
         self._monitor_manager.assign_wallpaper(monitor, path)
-        self._monitor_manager.assign_scaling(monitor, scaling)
+        self._choose_scaling(monitor, path, scaling)
         result = self._apply_all()
         if result:
             pywal_source = str(_cfg.get("pywal_source", "disabled"))
@@ -452,10 +456,34 @@ class MuralCoreService(IMuralCore):
                 self._run_openrgb_async(path)
         return result
 
-    def ReloadWallpaperProperties(self, path: str) -> bool:  # type: ignore[override]
-        if not self._runner:
+    def _choose_scaling(self, monitor: str, path: str, scaling: str) -> None:
+        """Remember a scaling chosen together with a wallpaper."""
+        if scaling not in ("", "default"):
+            chosen = options.load(path, monitor)
+            if chosen.display.get("scaling") != scaling:
+                chosen.display["scaling"] = scaling
+                options.save(path, monitor, chosen)
+        self._monitor_manager.assign_scaling(monitor, scaling or "default")
+
+    def ApplyOptions(self, monitor: str, path: str) -> bool:  # type: ignore[override]
+        assignment = self._monitor_manager.get_assignment(monitor)
+        if (
+            not self._runner
+            or assignment is None
+            or os.path.realpath(assignment.wallpaper) != os.path.realpath(path)
+        ):
             return False
-        return self._runner.push_live_properties(path)
+        scaling = options.load(path, monitor).display.get("scaling", "default")
+        if assignment.scaling != scaling:
+            self._monitor_manager.assign_scaling(monitor, scaling)
+        for shown in self._monitor_manager.active_assignments():
+            if shown.monitor_name == monitor:
+                self._runner.set_scaling(monitor, scaling)
+        self._runner.apply_options()
+        return True
+
+    def GetPictureSize(self, monitor: str) -> list[int]:  # type: ignore[override]
+        return list((self._runner.picture_size(monitor) if self._runner else None) or ())
 
     def MovePointer(  # type: ignore[override]
         self, monitor_x: int, monitor_y: int, x: float, y: float, left: bool, right: bool
@@ -848,6 +876,16 @@ class MuralCoreService(IMuralCore):
             return False
 
         GLib.idle_add(_update)
+
+    def _on_wallpaper_failed(self, monitor: str, failed: str, kept: str) -> None:
+        """Called from the runner's threads. Don't try the broken one again after a reboot."""
+        def _restore() -> bool:
+            assignment = self._monitor_manager.get_assignment(monitor)
+            if assignment is not None and assignment.wallpaper == failed:
+                self._monitor_manager.assign_wallpaper(monitor, kept)
+            return False
+
+        GLib.idle_add(_restore)
 
     def _on_screens_changed(self, connected: dict[str, Any]) -> None:
         """Called from the runner's threads with the monitors the engine sees."""
@@ -1639,8 +1677,7 @@ class MuralCoreService(IMuralCore):
         for monitor, path in profile.assignments.items():
             if Path(path).exists():
                 self._monitor_manager.assign_wallpaper(monitor, path)
-                scaling = profile.scaling.get(monitor, "default")
-                self._monitor_manager.assign_scaling(monitor, scaling)
+                self._choose_scaling(monitor, path, profile.scaling.get(monitor, "default"))
         self._apply_all()
         logger.info("LoadProfile: loaded %r (%s)", profile.name, profile_id[:8])
         return True

@@ -41,7 +41,8 @@ import signal
 import subprocess
 import threading
 import time
-from dataclasses import dataclass
+from collections import deque
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any, Callable
 
@@ -49,7 +50,8 @@ import psutil
 
 from mural.backend.control import EngineControl
 from mural.backend.features import EngineFeatures
-from mural.utils.properties import load_overrides, parse_properties, real_property_overrides
+from mural.core import options
+from mural.utils.properties import parse_properties, read_project, resolve
 
 logger = logging.getLogger(__name__)
 
@@ -126,11 +128,32 @@ def _in_group(pid: int, leader: int) -> bool:
 
 def _title(wallpaper: str) -> str:
     """The wallpaper's name for people to read."""
-    try:
-        text = (Path(wallpaper) / "project.json").read_text(encoding="utf-8", errors="replace")
-        return str(json.loads(text)["title"])
-    except (OSError, ValueError, KeyError, TypeError):
-        return Path(wallpaper).name
+    return str(read_project(wallpaper).get("title") or Path(wallpaper).name)
+
+
+def _reason(error: str) -> str:
+    """What the engine's error means, for people to read."""
+    lower = error.lower()
+    if "project.json" in lower:
+        return "Its project.json is missing or damaged."
+    if any(text in lower for text in ("no such file", "cannot find", "not found", "does not exist")):
+        return "One of its files is missing."
+    if "json" in lower or "parse" in lower:
+        return "One of its files is damaged."
+    return f"The engine says: {error.strip().rstrip('.')}." if error.strip() else ""
+
+
+def _why_not(wallpaper: str) -> str:
+    """Why this wallpaper can't work, if that's clear without trying. Empty if it may."""
+    if not Path(wallpaper).exists():
+        return "It was deleted or moved."
+    missing = resolve(wallpaper).missing
+    if missing:
+        return (
+            f"It's a preset for another wallpaper, number {missing} in the Steam Workshop. "
+            "Subscribe to that one as well."
+        )
+    return ""
 
 
 def _read_pid_file() -> int | None:
@@ -163,7 +186,7 @@ _IS_KDE = (
 )
 
 
-def _pipe_reader(pipe, level: int, prefix: str) -> None:
+def _pipe_reader(pipe, level: int, prefix: str, keep: deque[str] | None = None) -> None:
     """Continuously drain *pipe* line-by-line, logging each line at
     *level*. Runs until EOF (child closed the fd, normally on exit).
 
@@ -177,6 +200,8 @@ def _pipe_reader(pipe, level: int, prefix: str) -> None:
             line = raw_line.decode("utf-8", errors="replace").rstrip()
             if line:
                 logger.log(level, "%s: %s", prefix, line)
+                if keep is not None:
+                    keep.append(line)
     except (ValueError, OSError):
         pass
     finally:
@@ -221,6 +246,30 @@ class WallpaperAssignment:
     monitor: str
     wallpaper: str
     scaling: str = "default"
+
+
+@dataclass(frozen=True)
+class _Shown:
+    """What the engine has to show on one monitor."""
+
+    path: str
+    display: dict[str, Any] = field(default_factory=dict)
+    properties: dict[str, str] = field(default_factory=dict)
+
+
+def _property_changes(shown: _Shown, wanted: _Shown) -> dict[str, str]:
+    """What to send so that the wallpaper has the *wanted* properties."""
+    changes = {
+        key: value
+        for key, value in wanted.properties.items()
+        if shown.properties.get(key) != value
+    }
+    removed = shown.properties.keys() - wanted.properties.keys()
+    if removed:
+        for option in parse_properties(wanted.path):
+            if option.key in removed and option.has_value:
+                changes[option.key] = option.value
+    return changes
 
 
 class BackendRunner:
@@ -282,9 +331,11 @@ class BackendRunner:
         video_hwaccel: str = "auto",
         on_running_changed: Callable[[bool], None] | None = None,
         on_screens_changed: Callable[[dict], None] | None = None,
+        on_wallpaper_failed: Callable[[str, str, str], None] | None = None,
     ) -> None:
         self._on_running_changed = on_running_changed
         self._on_screens_changed = on_screens_changed
+        self._on_wallpaper_failed = on_wallpaper_failed
         self._binary = Path(binary_path)
         self._assets = Path(assets_path) if assets_path else None
         self._on_unexpected_exit = on_unexpected_exit
@@ -334,7 +385,11 @@ class BackendRunner:
         self._paused = False
         self._problem = ""
         self._launch_count = 0
-        self._shown_options: dict[str, tuple[str, str, dict[str, str]]] = {}
+        self._shown_options: dict[str, _Shown] = {}
+        self._options_lock = threading.Lock()
+        self._options_changed = False
+        self._options_busy = False
+        self._errors: deque[str] = deque(maxlen=20)
         self._retire_thread: threading.Thread | None = None
         self._pending_assignments: list[WallpaperAssignment] | None = None
 
@@ -430,7 +485,10 @@ class BackendRunner:
                     return
                 if self._engine_has_control():
                     mode = "handover"
-            self._assignments = list(assignments)
+            assignments = self._usable(assignments)
+            if not assignments:
+                return
+            self._assignments = assignments
             self._stop_event.clear()
 
             if old_process is None:
@@ -538,6 +596,7 @@ class BackendRunner:
 
         try:
             shown = self._control.request("status")["screens"]
+            assignments = [a for a in assignments if a.monitor in shown or not _why_not(a.wallpaper)]
             if {a.monitor for a in assignments} != set(shown):
                 return False
 
@@ -547,18 +606,31 @@ class BackendRunner:
             for assignment in assignments:
                 old = previous.get(assignment.monitor)
                 wanted = self._wallpaper_options(assignment)
-                if old and self._shown_options.get(assignment.monitor) == wanted:
+                showing = self._shown_options.get(assignment.monitor)
+                if old and showing and (
+                    showing == wanted
+                    or (showing.path == wanted.path and self._change_options(assignment.monitor, wanted))
+                ):
                     current.append(assignment)
                     continue
 
-                scaling, properties = wanted[1:]
+                why_not = _why_not(assignment.wallpaper)
+                if why_not and old:
+                    self._report_failure(assignment, old, why_not)
+                    current.append(old)
+                    continue
+
+                how: dict[str, Any] = (
+                    {"display": wanted.display} if self._has_display()
+                    else {"scaling": wanted.display.get("scaling", "default")}
+                )
                 answer = self._control.request(
                     "set-wallpaper",
                     timeout=_LOAD_TIMEOUT,
                     screen=assignment.monitor,
-                    path=assignment.wallpaper,
-                    scaling=scaling,
-                    properties=properties,
+                    path=wanted.path,
+                    properties=wanted.properties,
+                    **how,
                 )
                 if answer.get("ok"):
                     logger.info("Now showing %s on %s", assignment.wallpaper, assignment.monitor)
@@ -572,14 +644,8 @@ class BackendRunner:
                         current.append(old)
                 elif answer.get("code") == "load-failed" and old:
                     # A restart would fail too, and show nothing at all.
-                    logger.error(
-                        "Keeping the previous wallpaper on %s, %s can't be loaded: %s",
-                        assignment.monitor, assignment.wallpaper, answer.get("error"),
-                    )
-                    self._problem = (
-                        f"{_title(assignment.wallpaper)} can't be shown on {assignment.monitor}. "
-                        "The previous wallpaper stays."
-                    )
+                    logger.error("%s: %s", assignment.wallpaper, answer.get("error"))
+                    self._report_failure(assignment, old, _reason(str(answer.get("error", ""))))
                     current.append(old)
                 else:
                     logger.info("Restarting the engine: %s", answer.get("error"))
@@ -591,10 +657,169 @@ class BackendRunner:
         self._assignments = current
         return True
 
-    def _remember_options(self) -> None:
-        """The engine has the current options of every wallpaper."""
-        for assignment in self._assignments:
-            self._shown_options[assignment.monitor] = self._wallpaper_options(assignment)
+    def _report_failure(
+        self, assignment: WallpaperAssignment, kept: WallpaperAssignment, reason: str
+    ) -> None:
+        if self._on_wallpaper_failed:
+            self._on_wallpaper_failed(assignment.monitor, assignment.wallpaper, kept.wallpaper)
+        self._problem = (
+            f"{_title(assignment.wallpaper)} can't be shown on {assignment.monitor}. "
+            f"{reason} The previous wallpaper stays."
+        ).replace("  ", " ")
+        logger.error(self._problem)
+
+    def _usable(self, assignments: list[WallpaperAssignment]) -> list[WallpaperAssignment]:
+        """Leave out what can't be loaded: the engine doesn't start with it."""
+        problems = {
+            assignment.monitor: (
+                f"{_title(assignment.wallpaper)} can't be shown on {assignment.monitor}. {why_not}"
+            )
+            for assignment in assignments
+            if (why_not := _why_not(assignment.wallpaper))
+        }
+        self._problem = " ".join(problems.values())
+        for problem in problems.values():
+            logger.error(problem)
+        return [a for a in assignments if a.monitor not in problems]
+
+    # ------------------------------------------------------------------
+    # Changing options
+    # ------------------------------------------------------------------
+
+    def _has_display(self) -> bool:
+        return "set-display" in self.features().commands
+
+    def apply_options(self) -> None:
+        """Show what is saved in :mod:`mural.core.options` now.
+
+        Returns right away. Loading a new picture takes a moment, and while a
+        slider is moved, only the latest values count.
+        """
+        with self._options_lock:
+            self._options_changed = True
+            if self._options_busy:
+                return
+            self._options_busy = True
+        threading.Thread(target=self._apply_options, name="lwe-options", daemon=True).start()
+
+    def _apply_options(self) -> None:
+        while True:
+            with self._options_lock:
+                if not self._options_changed:
+                    self._options_busy = False
+                    return
+                self._options_changed = False
+            try:
+                self._apply_options_once()
+            except Exception:
+                logger.exception("Could not change the options")
+
+    def _apply_options_once(self) -> None:
+        control, process = self._control, self._process
+        if control is not None and process is not None:
+            # An engine that is starting has read the options already.
+            control.wait_ready(_READY_TIMEOUT, lambda: process.poll() is not None)
+        with self._lock:
+            if not self._alive() or self._debounce_timer is not None:
+                return  # they are read when it starts
+            wanted = {a.monitor: self._wallpaper_options(a) for a in self._assignments}
+            if wanted == self._shown_options:
+                return
+            if self._control is not None and not self._screen_span:
+                if all(
+                    self._change_options(monitor, options_)
+                    for monitor, options_ in wanted.items()
+                ):
+                    return
+            elif self._signal_properties(wanted):
+                return
+            assignments = list(self._assignments)
+        self.start(assignments)
+
+    def _change_options(self, monitor: str, wanted: _Shown) -> bool:
+        """Change the options of the wallpaper that's on *monitor* already.
+
+        Returns:
+            False if it has to be loaded again for this.
+        """
+        shown = self._shown_options.get(monitor)
+        if shown is None or shown.path != wanted.path:
+            return False
+        if shown.display != wanted.display:
+            if not self._has_display():
+                return False
+            if not self._ask("set-display", screen=monitor, display=wanted.display):
+                return False
+            shown = replace(shown, display=wanted.display)
+            self._shown_options[monitor] = shown
+        changes = _property_changes(shown, wanted)
+        if changes and not self._ask(
+            "set-properties", timeout=_LOAD_TIMEOUT, screen=monitor, properties=changes
+        ):
+            return False
+        self._shown_options[monitor] = wanted
+        return True
+
+    def _signal_properties(self, wanted: dict[str, _Shown]) -> bool:
+        """The same for engines without a socket: they read a file on a signal."""
+        # An engine that doesn't expect this signal would be ended by it.
+        if not self.features().allows("--properties-file") or self._process is None:
+            return False
+        if any(
+            monitor not in self._shown_options
+            or replace(self._shown_options[monitor], properties=shown.properties) != shown
+            for monitor, shown in wanted.items()
+        ):
+            return False
+        changes = {
+            monitor: _property_changes(self._shown_options[monitor], shown)
+            for monitor, shown in wanted.items()
+        }
+        if self._screen_span and len(self._assignments) > 1:
+            # One wallpaper for all, named after the first in --screen-span.
+            first = self._assignments[0].monitor
+            changes = {f"span:{first}": changes[first]}
+        try:
+            _PROPERTIES_FILE.parent.mkdir(parents=True, exist_ok=True)
+            _PROPERTIES_FILE.write_text(json.dumps(changes), encoding="utf-8")
+            os.kill(self._process.pid, signal.SIGUSR1)
+        except OSError as exc:
+            logger.warning("Could not change properties: %s", exc)
+            return False
+        self._shown_options = wanted
+        return True
+
+    def picture_size(self, monitor: str) -> tuple[int, int] | None:
+        """Size of the wallpaper's own picture on *monitor*, if the engine knows it."""
+        control = self._control
+        if control is None:
+            return None
+        try:
+            size = control.request("status", timeout=1.0)["sizes"][monitor]
+            return int(size["width"]), int(size["height"])
+        except (OSError, KeyError, TypeError, ValueError):
+            return None
+
+    @property
+    def binary(self) -> Path:
+        """The engine in use."""
+        return self._binary
+
+    def set_scaling(self, monitor: str, scaling: str) -> None:
+        """Change what was asked for together with the wallpaper of *monitor*."""
+        with self._lock:
+            for assignment in self._assignments:
+                if assignment.monitor == monitor:
+                    assignment.scaling = scaling
+
+    def use_engine(self, binary: Path) -> None:
+        """Use another engine from now on."""
+        if binary == self._binary:
+            return
+        logger.info("Changing the engine to %s", binary)
+        self._binary = binary
+        if self.is_running():
+            self.restart()
 
     def _replace_process(self) -> None:
         """Start a new engine, and stop the old one once the new one draws."""
@@ -696,12 +921,12 @@ class BackendRunner:
     def _has_playback(self) -> bool:
         return "set-playback" in self.features().commands
 
-    def _ask(self, cmd: str, **fields: Any) -> bool:
+    def _ask(self, cmd: str, timeout: float = 3.0, **fields: Any) -> bool:
         """Send a request to the running engine. False if that didn't work."""
         if self._control is None:
             return False
         try:
-            answer = self._control.request(cmd, timeout=3.0, **fields)
+            answer = self._control.request(cmd, timeout=timeout, **fields)
         except OSError as exc:
             logger.warning("The engine didn't answer to %s: %s", cmd, exc)
             return False
@@ -748,31 +973,8 @@ class BackendRunner:
 
     def set_extra_props(self, props: dict[str, str]) -> None:
         """Change properties on top of the saved ones, for all wallpapers."""
-        self._extra_props = dict(props)
-        with self._lock:
-            if self._control is not None and self._alive() and not self._screen_span:
-                if all(
-                    self._ask("set-properties", screen=a.monitor, properties=self._extra_props)
-                    for a in self._assignments
-                ):
-                    self._remember_options()
-                    return
-        if self.is_running():
-            self.restart()
-
-    @property
-    def binary(self) -> Path:
-        """The engine in use."""
-        return self._binary
-
-    def use_engine(self, binary: Path) -> None:
-        """Use another engine from now on."""
-        if binary == self._binary:
-            return
-        logger.info("Changing the engine to %s", binary)
-        self._binary = binary
-        if self.is_running():
-            self.restart()
+        self._extra_props = {key: str(value) for key, value in props.items()}
+        self.apply_options()
 
     def restart(self) -> None:
         """Restart lwe with the current assignments."""
@@ -786,78 +988,6 @@ class BackendRunner:
             self._stop_event.clear()
             self._intentional_stop = False
             self._start_process()
-
-    def push_live_properties(self, wallpaper_path: str) -> bool:
-        """Live-reload real (non-synthetic) property overrides for
-        *wallpaper_path* on the running lwe process, if it's currently
-        assigned to any monitor. Returns True if a reload was sent, False
-        if there's nothing to do (lwe not running, or wallpaper_path isn't
-        currently assigned anywhere).
-
-        Does NOT restart lwe. Only handles properties eligible for live
-        reload — callers must still use restart()/set_extra_props() for
-        synthetic overrides (speed/loop_mode/scaling).
-        """
-        # Held for the whole body (file write + signal) rather than just the
-        # assignment check: releasing early would let a concurrent stop()/
-        # restart() kill or replace self._process between our check and the
-        # SIGUSR1, sending the signal to a dead or reused pid. Matches how
-        # restart() already holds the lock across its own blocking
-        # stop+start sequence.
-        with self._lock:
-            if not self._process or self._process.poll() is not None:
-                return False
-
-            matching = [a for a in self._assignments if a.wallpaper == wallpaper_path]
-            if not matching:
-                return False
-
-            overrides = real_property_overrides(load_overrides(wallpaper_path))
-
-            if self._control is not None and not self._screen_span:
-                if not all(
-                    self._ask("set-properties", screen=a.monitor, properties=overrides)
-                    for a in matching
-                ):
-                    return False
-                for assignment in matching:
-                    self._shown_options[assignment.monitor] = self._wallpaper_options(assignment)
-                return True
-
-            # An engine that doesn't expect this signal would be ended by it.
-            if not self.features().allows("--properties-file"):
-                return False
-
-            payload: dict[str, dict[str, str]] = {}
-            if self._screen_span and len(self._assignments) > 1:
-                # Span mode: ALL current assignments share one background,
-                # keyed as "span:<firstMonitorInSpanOrder>" — must match the
-                # exact order used to build --screen-span on launch, i.e.
-                # self._assignments[0].monitor, not a re-sorted or
-                # re-derived value.
-                span_key = f"span:{self._assignments[0].monitor}"
-                payload[span_key] = overrides
-            else:
-                for assignment in matching:
-                    payload[assignment.monitor] = overrides
-
-            try:
-                _PROPERTIES_FILE.parent.mkdir(parents=True, exist_ok=True)
-                _PROPERTIES_FILE.write_text(json.dumps(payload), encoding="utf-8")
-            except OSError:
-                logger.exception("Failed to write live properties file")
-                return False
-
-            try:
-                os.kill(self._process.pid, signal.SIGUSR1)
-            except ProcessLookupError:
-                return False
-
-            logger.info(
-                "Pushed live property reload for %s (%d key(s))",
-                wallpaper_path, len(overrides),
-            )
-            return True
 
     def update_playback(
         self,
@@ -1000,72 +1130,53 @@ class BackendRunner:
         if self._render_debug and self._render_debug_type in RENDER_DEBUG_TYPES:
             cmd += ["--render-debug", self._render_debug_type]
 
-        # Pre-load per-wallpaper overrides — used for both scaling and --set-property.
-        _ovr_cache: dict[str, dict[str, str]] = {
-            a.wallpaper: load_overrides(a.wallpaper) for a in assignments
-        }
-
-        # Screen assignments — span mode vs per-monitor mode.
-        # lwe expects: --screen-root <mon> [--scaling <mode>] --bg <path>
+        # Screen assignments: one wallpaper across all monitors, or one for each.
         if self._screen_span and len(assignments) > 1:
-            monitors_str = ",".join(a.monitor for a in assignments)
-            _a0 = assignments[0]
-            _per_scaling = _ovr_cache[_a0.wallpaper].get("scaling")
-            _eff_scaling = (
-                _per_scaling if _per_scaling and _per_scaling != "default"
-                else _a0.scaling
-            )
-            cmd += ["--screen-span", monitors_str]
-            if _eff_scaling and _eff_scaling != "default":
-                cmd += ["--scaling", _eff_scaling]
-            cmd += ["--bg", _a0.wallpaper]
+            cmd += ["--screen-span", ",".join(a.monitor for a in assignments)]
+            cmd += self._screen_command(assignments[0])
         else:
             for assignment in assignments:
-                _, _eff_scaling, _ = self._wallpaper_options(assignment)
                 cmd += ["--screen-root", assignment.monitor]
-                if _eff_scaling and _eff_scaling != "default":
-                    cmd += ["--scaling", _eff_scaling]
-                cmd += ["--bg", assignment.wallpaper]
-
-        for assignment in assignments:
-            for key, value in self._wallpaper_options(assignment)[2].items():
-                cmd += ["--set-property", f"{key}={value}"]
+                cmd += self._screen_command(assignment)
 
         return self.features().filter(cmd)
 
-    def _wallpaper_options(
-        self, assignment: WallpaperAssignment
-    ) -> tuple[str, str, dict[str, str]]:
-        """Return the wallpaper, scaling and properties for one monitor."""
-        overrides = load_overrides(assignment.wallpaper)
+    def _screen_command(self, assignment: WallpaperAssignment) -> list[str]:
+        """What to show on the screen named just before."""
+        shown = self._wallpaper_options(assignment)
+        features = self.features()
+        command: list[str] = []
+        if features.allows("--display"):
+            if shown.display:
+                command += ["--display", json.dumps(shown.display)]
+        else:
+            scaling = str(shown.display.get("scaling", "default"))
+            if scaling != "default" and (
+                not features.options or features.allows("--scaling", scaling) or "--scaling" not in features.choices
+            ):
+                command += ["--scaling", scaling]
+        command += ["--bg", shown.path]
+        if features.allows("--screen-properties"):
+            if shown.properties:
+                command += ["--screen-properties", json.dumps(shown.properties)]
+        else:
+            # For all screens: this engine can't start with different ones.
+            for key, value in shown.properties.items():
+                command += ["--set-property", f"{key}={value}"]
+        return command
 
-        scaling = overrides.get("scaling")
-        if not scaling or scaling == "default":
-            scaling = assignment.scaling or "default"
-
-        properties = {
-            key: str(value) for key, value in real_property_overrides(overrides).items()
-        }
-
-        try:
-            speed = float(overrides.get("speed", "1.0"))
-        except (ValueError, TypeError):
-            speed = 1.0
-        if speed != 1.0:
-            project = Path(assignment.wallpaper) / "project.json"
-            if project.exists():
-                keys = {p.key.lower() for p in parse_properties(str(project))}
-                if "rate" in keys or "playbackrate" in keys:
-                    properties["rate"] = str(speed)
-
-        loop_mode = overrides.get("loop_mode", "default")
-        if loop_mode == "no_loop":
-            properties["noloop"] = "1"
-        elif loop_mode == "ping_pong":
-            properties["pingpong"] = "1"
-
-        properties.update({key: str(value) for key, value in self._extra_props.items()})
-        return assignment.wallpaper, scaling, properties
+    def _wallpaper_options(self, assignment: WallpaperAssignment) -> _Shown:
+        """What was chosen for this wallpaper on this monitor."""
+        chosen = options.load(assignment.wallpaper, assignment.monitor)
+        project = resolve(assignment.wallpaper)
+        display = {**project.display, **chosen.display}
+        if "scaling" not in display and assignment.scaling not in ("", "default"):
+            display["scaling"] = assignment.scaling
+        return _Shown(
+            project.path,
+            display,
+            {**project.properties, **chosen.properties, **self._extra_props},
+        )
 
     def _start_process(self, exclude_pid: int | None = None) -> None:
         """Spawn the lwe subprocess in its own process group."""
@@ -1081,6 +1192,7 @@ class BackendRunner:
         self._shown_options = {
             a.monitor: self._wallpaper_options(a) for a in self._assignments
         }
+        self._errors.clear()
         logger.info("Starting lwe: %s", " ".join(cmd))
 
         # Explicitly forward display-server variables into the child env.
@@ -1187,7 +1299,7 @@ class BackendRunner:
         )
         self._stderr_thread = threading.Thread(
             target=_pipe_reader,
-            args=(self._process.stderr, logging.WARNING, "lwe stderr"),
+            args=(self._process.stderr, logging.WARNING, "lwe stderr", self._errors),
             name="lwe-stderr-reader",
             daemon=True,
         )
@@ -1343,6 +1455,11 @@ class BackendRunner:
                 "lwe exited and will not be restarted (max_restarts=%d reached or auto_restart=False)",
                 self._max_restarts,
             )
+            names = " and ".join(dict.fromkeys(_title(a.wallpaper) for a in self._assignments))
+            self._problem = (
+                f"The engine keeps stopping with {names}. "
+                f"{_reason(self._errors[-1] if self._errors else '')} Try another wallpaper."
+            ).replace("  ", " ")
 
     # ------------------------------------------------------------------
     # Orphan cleanup

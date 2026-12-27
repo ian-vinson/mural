@@ -149,7 +149,6 @@ _DEFAULT_SETTINGS: dict[str, Any] = {
     "on_app_maximized": "keep",
     "on_app_fullscreen": "pause",
     "on_display_sleep": "stop",
-    "video_loop_default": "loop",
     "process_priority": "normal",
     "pause_on_vram_exhausted": False,
     "vram_threshold_mb": 256,
@@ -932,13 +931,6 @@ class SettingsTab(QWidget):
         sleep_note.setWordWrap(True)
         sleep_note.setStyleSheet("color: #666; font-size: 10px;")
         form.addRow("", sleep_note)
-
-        # Video loop default
-        self._video_loop_default_combo = QComboBox()
-        self._video_loop_default_combo.addItem("Loop", "loop")
-        self._video_loop_default_combo.addItem("No loop", "no_loop")
-        self._video_loop_default_combo.addItem("Ping-pong", "ping_pong")
-        form.addRow("Video loop default:", self._video_loop_default_combo)
 
         self._disable_mouse_chk = QCheckBox("Disable mouse parallax effects")
         form.addRow("Mouse:", self._disable_mouse_chk)
@@ -2373,7 +2365,6 @@ class SettingsTab(QWidget):
             (self._on_app_focused_combo,    "on_app_focused",    "keep"),
             (self._on_app_maximized_combo,  "on_app_maximized",  "keep"),
             (self._on_display_sleep_combo,  "on_display_sleep",  "stop"),
-            (self._video_loop_default_combo, "video_loop_default", "loop"),
         ):
             val = s.get(key, default)
             idx = combo.findData(val)
@@ -2488,7 +2479,6 @@ class SettingsTab(QWidget):
             "on_app_focused": self._on_app_focused_combo.currentData(),
             "on_app_maximized": self._on_app_maximized_combo.currentData(),
             "on_display_sleep": self._on_display_sleep_combo.currentData(),
-            "video_loop_default": self._video_loop_default_combo.currentData(),
             "fullscreen_pause": self._on_app_fullscreen_combo.currentData() != "keep",
             "process_priority": self._process_priority_combo.currentData(),
             "pause_on_vram_exhausted": self._pause_on_vram_chk.isChecked(),

@@ -8,7 +8,6 @@
 import json
 import os
 import signal
-import subprocess
 import time
 from pathlib import Path
 from types import SimpleNamespace
@@ -19,7 +18,6 @@ import pytest
 from mural.backend import runner as runner_mod
 from mural.backend import discovery
 from mural.backend.discovery import (
-    DiscoveryResult,
     _BINARY_NAME,
     find_assets_path,
     find_lwe_binary,
@@ -31,6 +29,8 @@ from mural.backend.formats import (
     is_supported,
 )
 from mural.backend.features import EngineFeatures
+from mural.core import options
+from mural.core.options import WallpaperOptions
 from mural.backend.runner import _DEBOUNCE_SECONDS, BackendRunner, WallpaperAssignment
 
 # start() is debounced (see runner._DEBOUNCE_SECONDS / issue #35) — tests
@@ -419,69 +419,44 @@ class TestOrphanScoping:
         assert not pid_file.exists()
 
 
-class TestPushLiveProperties:
-    def test_false_when_not_running(self, tmp_path):
-        runner = BackendRunner(binary_path=tmp_path / "lwe")
-        assert runner.push_live_properties(str(tmp_path)) is False
+class TestSignalProperties:
+    """Engines without a control socket read changed properties from a file."""
 
-    def test_false_when_wallpaper_not_assigned(self, tmp_path):
-        runner = BackendRunner(binary_path=tmp_path / "lwe")
-        runner._process = MagicMock(pid=1234)
-        runner._process.poll.return_value = None
-        runner._assignments = [
-            WallpaperAssignment(monitor="DP-3", wallpaper=str(tmp_path / "other")),
-        ]
-        assert runner.push_live_properties(str(tmp_path)) is False
-
-    def test_writes_per_monitor_payload_and_signals(self, tmp_path, monkeypatch):
+    def _runner(self, tmp_path, monkeypatch, monitors=("DP-3",), **settings):
         known = EngineFeatures(options=frozenset({"--properties-file"}))
         monkeypatch.setattr(BackendRunner, "features", lambda self: known)
-        props_file = tmp_path / "live_properties.json"
-        monkeypatch.setattr("mural.backend.runner._PROPERTIES_FILE", props_file)
-        monkeypatch.setattr(
-            "mural.backend.runner.load_overrides",
-            lambda path: {"rain": "1", "speed": "2.0"},
-        )
-
-        wallpaper = str(tmp_path / "wp")
-        runner = BackendRunner(binary_path=tmp_path / "lwe")
+        monkeypatch.setattr("mural.backend.runner._PROPERTIES_FILE", tmp_path / "live.json")
+        monkeypatch.setattr(options, "OPTIONS_FILE", tmp_path / "options.json")
+        monkeypatch.setattr(options, "_OLD_FILE", tmp_path / "old.json")
+        monkeypatch.setattr(options, "_MONITORS_FILE", tmp_path / "monitors.json")
+        runner = BackendRunner(binary_path=tmp_path / "lwe", **settings)
         runner._process = MagicMock(pid=4321)
         runner._process.poll.return_value = None
-        runner._assignments = [WallpaperAssignment(monitor="DP-3", wallpaper=wallpaper)]
+        wallpaper = tmp_path / "wp"
+        wallpaper.mkdir()
+        runner._assignments = [WallpaperAssignment(name, str(wallpaper)) for name in monitors]
+        runner._shown_options = {a.monitor: runner._wallpaper_options(a) for a in runner._assignments}
+        return runner, str(wallpaper)
 
-        with patch("os.kill") as mock_kill:
-            result = runner.push_live_properties(wallpaper)
+    def test_nothing_happens_when_not_running(self, tmp_path):
+        BackendRunner(binary_path=tmp_path / "lwe")._apply_options_once()
 
-        assert result is True
-        mock_kill.assert_called_once_with(4321, signal.SIGUSR1)
-        payload = json.loads(props_file.read_text())
-        assert payload == {"DP-3": {"rain": "1"}}  # "speed" stripped as synthetic
+    def test_only_the_changed_monitor(self, tmp_path, monkeypatch):
+        runner, wallpaper = self._runner(tmp_path, monkeypatch, ("DP-3", "HDMI-A-1"))
+        options.save(wallpaper, "DP-3", WallpaperOptions(properties={"rain": "1"}))
+        with patch("os.kill") as kill:
+            runner._apply_options_once()
+        kill.assert_called_once_with(4321, signal.SIGUSR1)
+        assert json.loads((tmp_path / "live.json").read_text()) == {
+            "DP-3": {"rain": "1"}, "HDMI-A-1": {},
+        }
 
-    def test_writes_span_keyed_payload(self, tmp_path, monkeypatch):
-        known = EngineFeatures(options=frozenset({"--properties-file"}))
-        monkeypatch.setattr(BackendRunner, "features", lambda self: known)
-        props_file = tmp_path / "live_properties.json"
-        monkeypatch.setattr("mural.backend.runner._PROPERTIES_FILE", props_file)
-        monkeypatch.setattr(
-            "mural.backend.runner.load_overrides",
-            lambda path: {"fog": "0.5"},
-        )
-
-        wallpaper = str(tmp_path / "wp")
-        runner = BackendRunner(binary_path=tmp_path / "lwe", screen_span=True)
-        runner._process = MagicMock(pid=999)
-        runner._process.poll.return_value = None
-        runner._assignments = [
-            WallpaperAssignment(monitor="DP-3", wallpaper=wallpaper),
-            WallpaperAssignment(monitor="HDMI-1", wallpaper=wallpaper),
-        ]
-
+    def test_one_wallpaper_across_all_monitors(self, tmp_path, monkeypatch):
+        runner, wallpaper = self._runner(tmp_path, monkeypatch, ("DP-3", "HDMI-A-1"), screen_span=True)
+        options.save(wallpaper, "DP-3", WallpaperOptions(properties={"fog": "0.5"}))
         with patch("os.kill"):
-            result = runner.push_live_properties(wallpaper)
-
-        assert result is True
-        payload = json.loads(props_file.read_text())
-        assert payload == {"span:DP-3": {"fog": "0.5"}}
+            runner._apply_options_once()
+        assert json.loads((tmp_path / "live.json").read_text()) == {"span:DP-3": {"fog": "0.5"}}
 
     def test_properties_file_always_in_build_command(self, tmp_path, monkeypatch):
         props_file = tmp_path / "live_properties.json"

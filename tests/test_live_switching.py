@@ -15,6 +15,7 @@ import sys
 import textwrap
 import time
 from pathlib import Path
+from unittest.mock import patch
 
 import pytest
 
@@ -22,6 +23,8 @@ import mural.backend.runner as runner_mod
 from mural.adapters import plasma_desktop
 from mural.backend.control import EngineControl
 from mural.backend.runner import BackendRunner, WallpaperAssignment
+from mural.core import options
+from mural.core.options import WallpaperOptions
 
 # Speaks the same protocol as the engine (docs/CONTROL_SOCKET.md there).
 FAKE_ENGINE = """\
@@ -42,7 +45,8 @@ path = sys.argv[sys.argv.index("--control-socket") + 1]
 server = socket.socket(socket.AF_UNIX)
 server.bind(path)
 server.listen()
-screens = {{"DP-3": sys.argv[sys.argv.index("--bg") + 1]}}
+names = [sys.argv[i + 1] for i, word in enumerate(sys.argv) if word == "--screen-root"]
+screens = dict(zip(names, [sys.argv[i + 1] for i, word in enumerate(sys.argv) if word == "--bg"]))
 while True:
     client = server.accept()[0]
     for line in client.makefile():
@@ -96,6 +100,9 @@ def _isolate(monkeypatch, tmp_path) -> None:
     monkeypatch.setattr(runner_mod, "RUNTIME_DIR", tmp_path / "run")
     monkeypatch.setattr(runner_mod, "_PID_FILE", tmp_path / "run" / "lwe.pid")
     monkeypatch.setattr(runner_mod, "_PROPERTIES_FILE", tmp_path / "live_properties.json")
+    monkeypatch.setattr(options, "OPTIONS_FILE", tmp_path / "options.json")
+    monkeypatch.setattr(options, "_OLD_FILE", tmp_path / "old.json")
+    monkeypatch.setattr(options, "_MONITORS_FILE", tmp_path / "monitors.json")
 
 
 def _assign(tmp_path: Path, name: str) -> list[WallpaperAssignment]:
@@ -152,14 +159,20 @@ def test_restarts_when_the_engine_asks_for_it(tmp_path, monkeypatch):
 def test_broken_wallpaper_keeps_the_engine(tmp_path, monkeypatch):
     _isolate(monkeypatch, tmp_path)
     engine = Engine(tmp_path, "--control-socket <path>")
-    runner = BackendRunner(binary_path=engine.binary, on_running_changed=lambda _running: None)
+    failed = []
+    runner = BackendRunner(
+        binary_path=engine.binary, on_running_changed=lambda _running: None,
+        on_wallpaper_failed=lambda *what: failed.append(what),
+    )
     try:
         runner.start(_assign(tmp_path, "one"))
         engine.wait_for(lambda: engine.requests("status"))
         pid = runner.pid
         runner.start(_assign(tmp_path, "broken"))
         engine.wait_for(lambda: engine.requests("set-wallpaper"))
-        time.sleep(0.3)
+        engine.wait_for(lambda: failed)
+        assert failed == [("DP-3", str(tmp_path / "broken"), str(tmp_path / "one"))]
+        assert "The engine says: broken. The previous wallpaper stays." in runner.problem
         assert runner.pid == pid
         assert engine.starts() == 1
     finally:
@@ -392,7 +405,7 @@ def _own_engine(folder: Path) -> Engine:
     return Engine(folder, "", json.dumps({
         "name": "linux-wallpaperengine", "version": "9.8", "protocol": 1,
         "options": ["--control-socket", "--fps", "--volume", "--silent", "--clamp", "--set-property"],
-        "commands": ["status", "set-wallpaper", "set-properties", "set-playback", "subscribe"],
+        "commands": ["status", "set-wallpaper", "set-properties", "set-playback", "set-display", "subscribe"],
         "choices": {"--clamp": ["clamp", "border", "repeat"]},
     }))
 
@@ -412,11 +425,11 @@ def test_pausing_keeps_the_engine(tmp_path, monkeypatch):
         pid = runner.pid
         runner.pause()
         assert runner.paused and runner.pid == pid
-        assert engine.requests("set-playback")[-1]["paused"] is True
+        engine.wait_for(lambda: [r["paused"] for r in engine.requests("set-playback")][-1:] == [True])
         runner.start(_assign(tmp_path, "two"))
         engine.wait_for(lambda: engine.requests("set-wallpaper"))
         runner.resume()
-        assert engine.requests("set-playback")[-1]["paused"] is False
+        engine.wait_for(lambda: [r["paused"] for r in engine.requests("set-playback")][-1:] == [False])
         assert not runner.paused and engine.starts() == 1
     finally:
         runner.stop()
@@ -468,25 +481,68 @@ def test_volume_and_fps_change_while_running(tmp_path, monkeypatch):
         runner.stop()
 
 
-def test_properties_reach_each_monitor_without_a_signal(tmp_path, monkeypatch):
+def _choose(assignment, display=None, **properties):
+    options.save(
+        assignment.wallpaper, assignment.monitor, WallpaperOptions(display or {}, properties)
+    )
+
+
+def test_options_change_only_on_their_monitor(tmp_path, monkeypatch):
     _isolate(monkeypatch, tmp_path)
-    saved: dict[str, str] = {}
-    monkeypatch.setattr(runner_mod, "load_overrides", lambda _path: dict(saved))
     engine = _own_engine(tmp_path)
     runner = BackendRunner(binary_path=engine.binary, on_running_changed=lambda _running: None)
     try:
-        wallpaper = _assign(tmp_path, "one")
-        runner.start(wallpaper)
+        left = _assign(tmp_path, "one")[0]
+        right = WallpaperAssignment("HDMI-A-1", left.wallpaper)
+        runner.start([left, right])
         engine.wait_for(lambda: engine.requests("status"))
-        saved["rain"] = "1"
-        assert runner.push_live_properties(wallpaper[0].wallpaper)
+        _choose(right, {"zoom": 150}, rain="1")
+        runner.apply_options()
+        engine.wait_for(lambda: engine.requests("set-properties"))
         assert engine.requests("set-properties") == [
-            {"cmd": "set-properties", "screen": "DP-3", "properties": {"rain": "1"}}
+            {"cmd": "set-properties", "screen": "HDMI-A-1", "properties": {"rain": "1"}}
+        ]
+        assert engine.requests("set-display") == [
+            {"cmd": "set-display", "screen": "HDMI-A-1", "display": {"zoom": 150}}
         ]
         # The engine has them already, so this must not load the wallpaper again
-        runner.start(wallpaper)
+        runner.start([left, right])
         time.sleep(0.6)
         assert not engine.requests("set-wallpaper") and engine.starts() == 1
+    finally:
+        runner.stop()
+
+
+def test_going_back_to_the_default_sends_the_authors_value(tmp_path, monkeypatch):
+    _isolate(monkeypatch, tmp_path)
+    engine = _own_engine(tmp_path)
+    runner = BackendRunner(binary_path=engine.binary, on_running_changed=lambda _running: None)
+    try:
+        wallpaper = _assign(tmp_path, "one")[0]
+        (Path(wallpaper.wallpaper) / "project.json").write_text(
+            json.dumps({"general": {"properties": {"fog": {"type": "slider", "value": 0.7}}}})
+        )
+        _choose(wallpaper, fog="0.2")
+        runner.start([wallpaper])
+        engine.wait_for(lambda: engine.requests("status"))
+        _choose(wallpaper)
+        runner.apply_options()
+        engine.wait_for(lambda: engine.requests("set-properties"))
+        assert engine.requests("set-properties")[-1]["properties"] == {"fog": "0.7"}
+    finally:
+        runner.stop()
+
+
+def test_a_deleted_wallpaper_does_not_take_the_other_monitor_with_it(tmp_path, monkeypatch):
+    _isolate(monkeypatch, tmp_path)
+    engine = _own_engine(tmp_path)
+    runner = BackendRunner(binary_path=engine.binary, on_running_changed=lambda _running: None)
+    try:
+        good = _assign(tmp_path, "one")[0]
+        runner.start([good, WallpaperAssignment("HDMI-A-1", str(tmp_path / "gone"))])
+        engine.wait_for(lambda: engine.requests("status"))
+        assert "gone can't be shown on HDMI-A-1. It was deleted or moved." in runner.problem
+        assert [a.monitor for a in runner._assignments] == ["DP-3"]
     finally:
         runner.stop()
 
@@ -499,9 +555,39 @@ def test_engine_that_would_be_killed_by_the_signal_never_gets_it(tmp_path, monke
         wallpaper = _assign(tmp_path, "one")
         runner.start(wallpaper)
         engine.wait_for(lambda: engine.starts() == 1)
-        assert not runner.push_live_properties(wallpaper[0].wallpaper)
-        time.sleep(0.2)
+        _choose(wallpaper[0], rain="1")
+        with patch("os.kill") as kill:
+            assert not runner._signal_properties(
+                {"DP-3": runner._wallpaper_options(wallpaper[0])}
+            )
+            kill.assert_not_called()
         assert runner.is_running()
+    finally:
+        runner.stop()
+
+
+def test_a_crashed_engine_comes_back_with_the_same_options(tmp_path, monkeypatch):
+    _isolate(monkeypatch, tmp_path)
+    engine = _own_engine(tmp_path)
+    runner = BackendRunner(
+        binary_path=engine.binary, on_running_changed=lambda _running: None, max_restarts=1,
+    )
+    try:
+        wallpaper = _assign(tmp_path, "one")[0]
+        _choose(wallpaper, rain="1")
+        runner.start([wallpaper])
+        engine.wait_for(lambda: engine.requests("status"))
+        first, command = runner.pid, runner._build_command([wallpaper])
+        os.kill(first, signal.SIGKILL)
+        engine.wait_for(lambda: engine.starts() == 2 and runner.is_running())
+        assert runner.pid != first and "rain=1" in command
+        assert runner._shown_options["DP-3"].properties == {"rain": "1"}
+
+        # It isn't tried forever, and there's a message
+        os.kill(runner.pid, signal.SIGKILL)
+        engine.wait_for(lambda: runner.problem)
+        assert runner.problem.startswith("The engine keeps stopping with one.")
+        assert engine.starts() == 2 and not runner.is_running()
     finally:
         runner.stop()
 

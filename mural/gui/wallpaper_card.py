@@ -36,7 +36,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import ClassVar
 
-from PySide6.QtCore import QPoint, QSize, Qt, Signal
+from PySide6.QtCore import QSize, Qt, Signal
 from PySide6.QtGui import (
     QColor,
     QFont,
@@ -47,6 +47,9 @@ from PySide6.QtGui import (
     QPixmap,
 )
 from PySide6.QtWidgets import QMenu, QSizePolicy, QWidget
+
+from mural.core import options
+from mural.utils.properties import has_properties
 
 # Card geometry constants
 _CARD_W = 200
@@ -154,7 +157,7 @@ class WallpaperCard(QWidget):
         self._hovered = False
         self._selected = False
         self._has_props = self._check_has_props()
-        self._has_custom_scaling = self._check_has_custom_scaling()
+        self._has_custom_options = self._check_has_custom_options()
 
         self.setFixedSize(_CARD_W, _CARD_H)
         self.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed)
@@ -186,7 +189,7 @@ class WallpaperCard(QWidget):
     def refresh_indicators(self) -> None:
         """Recompute disk-backed indicators and repaint the card."""
         self._has_props = self._check_has_props()
-        self._has_custom_scaling = self._check_has_custom_scaling()
+        self._has_custom_options = self._check_has_custom_options()
         self.update()
 
     def set_thumbnail(self, pixmap: QPixmap) -> None:
@@ -234,7 +237,7 @@ class WallpaperCard(QWidget):
         if self._has_props:
             self._draw_props_indicator(painter)
 
-        if self._has_custom_scaling:
+        if self._has_custom_options:
             self._draw_scaling_indicator(painter)
         elif self._info.aspect_mismatch:
             self._draw_aspect_mismatch_indicator(painter)
@@ -469,20 +472,9 @@ class WallpaperCard(QWidget):
         return QSize(_CARD_W, _CARD_H)
 
     def _check_has_props(self) -> bool:
-        """Return True if this is a scene wallpaper with configurable properties."""
-        if self._info.type.lower() != "scene":
-            return False
-        try:
-            from mural.utils.properties import has_properties
-            return has_properties(self._info.path)
-        except Exception:
-            return False
+        """Return True if the author provided options for this wallpaper."""
+        return has_properties(self._info.path)
 
-    def _check_has_custom_scaling(self) -> bool:
-        """Return True if a non-default scaling is persisted for this wallpaper."""
-        try:
-            from mural.utils.properties import load_overrides
-            scaling = load_overrides(self._info.path).get("scaling", "default")
-            return bool(scaling) and scaling != "default"
-        except Exception:
-            return False
+    def _check_has_custom_options(self) -> bool:
+        """Return True if anything was changed for this wallpaper on some monitor."""
+        return options.is_customised(self._info.path)

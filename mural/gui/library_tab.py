@@ -34,8 +34,7 @@ import os
 from pathlib import Path
 from typing import ClassVar
 
-from PySide6.QtCore import QSize, Qt, QThread, QTimer, Signal
-from PySide6.QtGui import QIcon
+from PySide6.QtCore import Qt, QThread, QTimer, Signal
 from PySide6.QtWidgets import (
     QFileDialog,
     QFrame,
@@ -53,6 +52,7 @@ from PySide6.QtWidgets import (
 from shiboken6 import isValid
 
 from mural.gui.wallpaper_card import WallpaperCard, WallpaperInfo
+from mural.utils.properties import resolve
 
 # ---------------------------------------------------------------------------
 # Wallpaper type detection constants
@@ -230,7 +230,13 @@ def _classify_directory(path: Path) -> WallpaperInfo | None:
                 thumb = str(candidate)
         if thumb is None:
             thumb = _find_directory_thumbnail(path)
-        pkg_ver = _get_pkg_version(path)
+        # A preset only has the values, the rest is in the wallpaper it belongs to.
+        base = Path(resolve(str(path)).path)
+        if base != path:
+            of = _parse_project_json(base / "project.json")
+            meta["type"] = of["type"]
+            meta["resolution"] = meta["resolution"] or of["resolution"]
+        pkg_ver = _get_pkg_version(base)
         return WallpaperInfo(
             name=meta["name"] or path.name,
             path=str(path),
@@ -955,7 +961,7 @@ class LibraryTab(QWidget):
         self._start_scan()
 
     def refresh_card_indicators(self, path: str) -> None:
-        """Recompute dynamic indicators for the card at *path* after scaling changes."""
+        """Recompute dynamic indicators for the card at *path* after its options changed."""
         card = self._path_to_card.get(path)
         if card is not None:
             card.refresh_indicators()

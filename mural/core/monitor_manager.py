@@ -38,9 +38,10 @@ import json
 import logging
 import re
 import subprocess
-from dataclasses import dataclass, field, asdict
+from dataclasses import dataclass
 from pathlib import Path
-from typing import Sequence
+
+from mural.core import options
 
 logger = logging.getLogger(__name__)
 
@@ -526,8 +527,10 @@ class MonitorManager:
         new = [m.name for m in self._monitors if m.name not in self._assignments]
         if not wallpaper or not enabled or not new:
             return []
+        chosen = options.load(wallpaper, known[0].monitor_name)
         for name in new:
             self._assignments[name] = MonitorAssignment(name, wallpaper, scaling=scaling)
+            options.save(wallpaper, name, chosen)
         self.save_assignments()
         logger.info("New monitor, showing the same wallpaper as the others: %s", ", ".join(new))
         return new
