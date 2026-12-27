@@ -30,6 +30,9 @@ import json, os, signal, socket, sys
 if "--help" in sys.argv:
     print("{help}")
     sys.exit()
+if "--capabilities" in sys.argv:
+    print({capabilities!r})
+    sys.exit()
 signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))
 log = open({log!r}, "a")
 print("start", os.getpid(), file=log, flush=True)
@@ -64,10 +67,12 @@ while True:
 
 
 class Engine:
-    def __init__(self, folder: Path, help_text: str) -> None:
+    def __init__(self, folder: Path, help_text: str, capabilities: str = "no idea") -> None:
         self.log = folder / "engine.log"
         self.binary = folder / "fake-engine"
-        self.binary.write_text(FAKE_ENGINE.format(python=sys.executable, log=str(self.log), help=help_text))
+        self.binary.write_text(FAKE_ENGINE.format(
+            python=sys.executable, log=str(self.log), help=help_text, capabilities=capabilities,
+        ))
         self.binary.chmod(0o755)
 
     def lines(self) -> list[str]:
@@ -306,7 +311,9 @@ def test_says_what_went_wrong(tmp_path, monkeypatch):
 ])
 def test_video_decoder_is_an_engine_option(tmp_path, monkeypatch, setting, option):
     _isolate(monkeypatch, tmp_path)
-    for name, choices in (("new", "--hwdec auto, nvdec-copy, vaapi-copy, or no"), ("old", "--fps")):
+    for name, choices in (
+        ("new", "--clamp --hwdec auto, nvdec-copy, vaapi-copy, or no"), ("old", "--fps --clamp"),
+    ):
         (tmp_path / name).mkdir()
         engine = Engine(tmp_path / name, choices)
         runner = BackendRunner(binary_path=engine.binary, video_hwaccel=setting, clamping="border")
@@ -378,3 +385,140 @@ def test_new_monitor_gets_the_wallpaper_all_others_share(tmp_path, known, shown)
     assert json.loads(path.read_text()).get("NEW", {}).get("wallpaper") == (
         shown if "NEW" not in known else ""
     )
+
+
+def _own_engine(folder: Path) -> Engine:
+    """Stands in for Mural's own engine, which describes itself."""
+    return Engine(folder, "", json.dumps({
+        "name": "linux-wallpaperengine", "version": "9.8", "protocol": 1,
+        "options": ["--control-socket", "--fps", "--volume", "--silent", "--clamp", "--set-property"],
+        "commands": ["status", "set-wallpaper", "set-properties", "set-playback", "subscribe"],
+        "choices": {"--clamp": ["clamp", "border", "repeat"]},
+    }))
+
+
+def _playback(**changes) -> dict:
+    settings = dict(fps_limit=30, mute_audio=False, fullscreen_pause=True, volume=100)
+    return {**settings, **changes}
+
+
+def test_pausing_keeps_the_engine(tmp_path, monkeypatch):
+    _isolate(monkeypatch, tmp_path)
+    engine = _own_engine(tmp_path)
+    runner = BackendRunner(binary_path=engine.binary, on_running_changed=lambda _running: None)
+    try:
+        runner.start(_assign(tmp_path, "one"))
+        engine.wait_for(lambda: engine.requests("status"))
+        pid = runner.pid
+        runner.pause()
+        assert runner.paused and runner.pid == pid
+        assert engine.requests("set-playback")[-1]["paused"] is True
+        runner.start(_assign(tmp_path, "two"))
+        engine.wait_for(lambda: engine.requests("set-wallpaper"))
+        runner.resume()
+        assert engine.requests("set-playback")[-1]["paused"] is False
+        assert not runner.paused and engine.starts() == 1
+    finally:
+        runner.stop()
+
+
+def test_an_engine_started_while_paused_is_told(tmp_path, monkeypatch):
+    _isolate(monkeypatch, tmp_path)
+    engine = _own_engine(tmp_path)
+    runner = BackendRunner(binary_path=engine.binary, on_running_changed=lambda _running: None)
+    try:
+        runner.start(_assign(tmp_path, "one"))
+        runner.pause()
+        engine.wait_for(lambda: engine.requests("set-playback"))
+        assert engine.requests("set-playback")[0]["paused"] is True
+        assert runner.is_running()
+    finally:
+        runner.stop()
+
+
+def test_pausing_stops_an_engine_that_cannot_pause(tmp_path, monkeypatch):
+    _isolate(monkeypatch, tmp_path)
+    engine = Engine(tmp_path, "--control-socket <path>")
+    runner = BackendRunner(binary_path=engine.binary, on_running_changed=lambda _running: None)
+    try:
+        runner.start(_assign(tmp_path, "one"))
+        engine.wait_for(lambda: engine.requests("status"))
+        runner.pause()
+        assert not runner.is_running() and not runner.paused
+        assert not engine.requests("set-playback")
+    finally:
+        runner.stop()
+
+
+def test_volume_and_fps_change_while_running(tmp_path, monkeypatch):
+    _isolate(monkeypatch, tmp_path)
+    engine = _own_engine(tmp_path)
+    runner = BackendRunner(binary_path=engine.binary, on_running_changed=lambda _running: None)
+    try:
+        runner.start(_assign(tmp_path, "one"))
+        engine.wait_for(lambda: engine.requests("status"))
+        runner.update_playback(**_playback(volume=20, mute_audio=True, fps_limit=0))
+        request = engine.requests("set-playback")[-1]
+        assert (request["volume"], request["muted"], request["fps"]) == (20, True, 0)
+        assert engine.starts() == 1
+        # Everything else is only read when it starts
+        runner.update_playback(**_playback(volume=20, mute_audio=True, fps_limit=0, clamping="border"))
+        engine.wait_for(lambda: engine.starts() == 2)
+    finally:
+        runner.stop()
+
+
+def test_properties_reach_each_monitor_without_a_signal(tmp_path, monkeypatch):
+    _isolate(monkeypatch, tmp_path)
+    saved: dict[str, str] = {}
+    monkeypatch.setattr(runner_mod, "load_overrides", lambda _path: dict(saved))
+    engine = _own_engine(tmp_path)
+    runner = BackendRunner(binary_path=engine.binary, on_running_changed=lambda _running: None)
+    try:
+        wallpaper = _assign(tmp_path, "one")
+        runner.start(wallpaper)
+        engine.wait_for(lambda: engine.requests("status"))
+        saved["rain"] = "1"
+        assert runner.push_live_properties(wallpaper[0].wallpaper)
+        assert engine.requests("set-properties") == [
+            {"cmd": "set-properties", "screen": "DP-3", "properties": {"rain": "1"}}
+        ]
+        # The engine has them already, so this must not load the wallpaper again
+        runner.start(wallpaper)
+        time.sleep(0.6)
+        assert not engine.requests("set-wallpaper") and engine.starts() == 1
+    finally:
+        runner.stop()
+
+
+def test_engine_that_would_be_killed_by_the_signal_never_gets_it(tmp_path, monkeypatch):
+    _isolate(monkeypatch, tmp_path)
+    engine = Engine(tmp_path, "--fps")
+    runner = BackendRunner(binary_path=engine.binary, on_running_changed=lambda _running: None)
+    try:
+        wallpaper = _assign(tmp_path, "one")
+        runner.start(wallpaper)
+        engine.wait_for(lambda: engine.starts() == 1)
+        assert not runner.push_live_properties(wallpaper[0].wallpaper)
+        time.sleep(0.2)
+        assert runner.is_running()
+    finally:
+        runner.stop()
+
+
+def test_features(tmp_path):
+    from mural.backend.features import EngineFeatures
+
+    own = EngineFeatures.ask(_own_engine(tmp_path).binary)
+    assert own.version == "9.8" and "set-playback" in own.commands
+    assert own.allows("--clamp", "border") and not own.allows("--clamp", "other")
+    assert not own.allows("--hwdec")
+    assert own.filter(["engine", "--fps", "5", "--unknown", "a", "b", "--bg", "x"]) == [
+        "engine", "--fps", "5", "--bg", "x",
+    ]
+    (tmp_path / "other").mkdir()
+    other = EngineFeatures.ask(Engine(tmp_path / "other", "--fps --hwdec (auto, nvdec-copy, or no)").binary)
+    assert other.options == {"--fps", "--hwdec"} and not other.commands
+    assert other.allows("--hwdec", "no") and not other.allows("--hwdec", "vaapi-copy")
+    nothing = EngineFeatures.ask(tmp_path / "missing")
+    assert not nothing.options and nothing.filter(["--anything", "1"]) == ["--anything", "1"]

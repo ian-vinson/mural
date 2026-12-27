@@ -29,6 +29,7 @@ from mural.backend.formats import (
     find_preview_image,
     is_supported,
 )
+from mural.backend.features import EngineFeatures
 from mural.backend.runner import _DEBOUNCE_SECONDS, BackendRunner, WallpaperAssignment
 
 # start() is debounced (see runner._DEBOUNCE_SECONDS / issue #35) — tests
@@ -40,7 +41,7 @@ _PAST_DEBOUNCE = _DEBOUNCE_SECONDS + 0.15
 @pytest.fixture(autouse=True)
 def _engine_without_control_socket(monkeypatch):
     """Don't start the tests' stand-in binaries to ask what they support."""
-    monkeypatch.setattr(BackendRunner, "_engine_has_control", lambda self: False)
+    monkeypatch.setattr(BackendRunner, "features", lambda self: EngineFeatures())
 
 
 class _FakeProc:
@@ -403,6 +404,8 @@ class TestPushLiveProperties:
         assert runner.push_live_properties(str(tmp_path)) is False
 
     def test_writes_per_monitor_payload_and_signals(self, tmp_path, monkeypatch):
+        known = EngineFeatures(options=frozenset({"--properties-file"}))
+        monkeypatch.setattr(BackendRunner, "features", lambda self: known)
         props_file = tmp_path / "live_properties.json"
         monkeypatch.setattr("mural.backend.runner._PROPERTIES_FILE", props_file)
         monkeypatch.setattr(
@@ -425,6 +428,8 @@ class TestPushLiveProperties:
         assert payload == {"DP-3": {"rain": "1"}}  # "speed" stripped as synthetic
 
     def test_writes_span_keyed_payload(self, tmp_path, monkeypatch):
+        known = EngineFeatures(options=frozenset({"--properties-file"}))
+        monkeypatch.setattr(BackendRunner, "features", lambda self: known)
         props_file = tmp_path / "live_properties.json"
         monkeypatch.setattr("mural.backend.runner._PROPERTIES_FILE", props_file)
         monkeypatch.setattr(

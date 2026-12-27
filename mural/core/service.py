@@ -481,7 +481,7 @@ class MuralCoreService(IMuralCore):
         if enabled:
             self._apply_all()  # _apply_all checks _pause_reasons internally
         else:
-            self._runner.stop()
+            self._runner.pause()
 
     def TogglePause(self) -> bool:  # type: ignore[override]
         if "manual" in self._pause_reasons:
@@ -491,8 +491,8 @@ class MuralCoreService(IMuralCore):
             logger.info("TogglePause → resumed")
             return False
         else:
-            if self._runner and self._runner.is_running():
-                self._runner.stop()
+            if self._runner:
+                self._runner.pause()
             self._pause_reasons.add("manual")
             logger.info("TogglePause → paused")
             return True
@@ -550,10 +550,14 @@ class MuralCoreService(IMuralCore):
     def GetStatus(self) -> dict[str, Any]:  # type: ignore[override]
         running = bool(self._runner and self._runner.is_running())
         pid = (self._runner.pid or 0) if self._runner else 0
+        engine = self._runner.features().describe() if self._runner else {}
         return {
             "running": GLib.Variant("b", running),
             "pid": GLib.Variant("i", pid),
             "switches_live": GLib.Variant("b", bool(running and self._runner.switches_live)),
+            "paused": GLib.Variant("b", bool(self._pause_reasons) or not self._enabled),
+            "paused_by_user": GLib.Variant("b", "manual" in self._pause_reasons),
+            "engine": GLib.Variant("s", json.dumps(engine)),
             "problem": GLib.Variant("s", self._runner.problem if self._runner else ""),
             "monitors": GLib.Variant("as", self.GetMonitors()),
             "desktop": GLib.Variant("s", self._detection.desktop),
@@ -761,7 +765,11 @@ class MuralCoreService(IMuralCore):
         if not self._enabled:
             return False
         if self._pause_reasons:
-            return False  # battery or app rule has suspended playback
+            if not self._runner.paused:
+                return False  # battery or app rule has stopped the engine
+            # Standing still, but the wallpaper can still be changed.
+        else:
+            self._runner.resume()
 
         self._monitor_manager.adopt_new_monitors()
         active = self._monitor_manager.active_assignments()
@@ -1275,9 +1283,9 @@ class MuralCoreService(IMuralCore):
             if is_focused:
                 if "focus" not in self._pause_reasons:
                     self._pause_reasons.add("focus")
-                    if not initial and self._runner and self._runner.is_running():
-                        self._runner.stop()
-                        logger.info("Window focus detected: stopped lwe (on_app_focused=%s)", on_focused)
+                    if not initial:
+                        self._stand_still(on_focused)
+                        logger.info("Window focus detected (on_app_focused=%s)", on_focused)
             else:
                 was = "focus" in self._pause_reasons
                 self._pause_reasons.discard("focus")
@@ -1289,14 +1297,22 @@ class MuralCoreService(IMuralCore):
             if is_maximized:
                 if "maximize" not in self._pause_reasons:
                     self._pause_reasons.add("maximize")
-                    if not initial and self._runner and self._runner.is_running():
-                        self._runner.stop()
-                        logger.info("Maximized window detected: stopped lwe")
+                    if not initial:
+                        self._stand_still(on_maximized)
+                        logger.info("Maximized window detected (on_app_maximized=%s)", on_maximized)
             else:
                 was = "maximize" in self._pause_reasons
                 self._pause_reasons.discard("maximize")
                 if was and not initial and not self._pause_reasons:
                     self._apply_all()
+
+    def _stand_still(self, how: str) -> None:
+        """Pause the wallpapers, or stop the engine if *how* is ``"stop"``."""
+        if self._runner and self._runner.is_running():
+            if how == "stop":
+                self._runner.stop()
+            else:
+                self._runner.pause()
 
     def _check_battery_pause(self, initial: bool = False) -> None:
         """Detect battery state and add/remove "battery" from _pause_reasons."""
@@ -1310,8 +1326,7 @@ class MuralCoreService(IMuralCore):
             self._pause_reasons.add("battery")
             if not initial:
                 logger.info("Battery: pausing lwe")
-                if self._runner and self._runner.is_running():
-                    self._runner.stop()
+                self._stand_still("pause")
         else:
             self._pause_reasons.discard("battery")
             if not initial:
@@ -1351,8 +1366,7 @@ class MuralCoreService(IMuralCore):
                 self._pause_reasons.add("app")
                 if not initial:
                     logger.info("AppRule: pausing for %s", found)
-                    if self._runner and self._runner.is_running():
-                        self._runner.stop()
+                    self._stand_still("pause")
         else:
             was = "app" in self._pause_reasons
             self._app_pause_name = ""

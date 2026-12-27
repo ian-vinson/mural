@@ -43,11 +43,12 @@ import threading
 import time
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Callable
+from typing import Any, Callable
 
 import psutil
 
 from mural.backend.control import EngineControl
+from mural.backend.features import EngineFeatures
 from mural.utils.properties import load_overrides, parse_properties, real_property_overrides
 
 logger = logging.getLogger(__name__)
@@ -72,8 +73,14 @@ _PROPERTIES_FILE = Path("~/.config/mural/live_properties.json").expanduser()
 # stopped anyway, and how long loading one wallpaper may take.
 _READY_TIMEOUT = 8.0
 
+# What the engine's --render-debug takes, apart from single objects.
+RENDER_DEBUG_TYPES = ("base-only", "no-solid-final", "pass-log")
+
+# Options that set-playback can change while the engine runs.
+_PLAYBACK_OPTIONS = frozenset({"--fps", "--volume", "--silent"})
+
 # Settings for video decoding, and what the engine's --hwdec calls them.
-_DECODERS = {"nvdec": "nvdec-copy", "vaapi": "vaapi-copy", "disabled": "no"}
+DECODERS = {"nvdec": "nvdec-copy", "vaapi": "vaapi-copy", "disabled": "no"}
 
 _LOAD_TIMEOUT = 20.0
 
@@ -323,7 +330,8 @@ class BackendRunner:
 
         # Control socket of the running engine, None if it has none.
         self._control: EngineControl | None = None
-        self._help: tuple[str, float, bytes] | None = None
+        self._features: tuple[tuple[str, float], EngineFeatures] | None = None
+        self._paused = False
         self._problem = ""
         self._launch_count = 0
         self._shown_options: dict[str, tuple[str, str, dict[str, str]]] = {}
@@ -505,34 +513,19 @@ class BackendRunner:
     # Changing wallpapers without a gap (called with _lock held)
     # ------------------------------------------------------------------
 
-    def _engine_help(self) -> bytes:
-        """What the engine says about its options.
-
-        Other engines exit on an option they don't know, so ask first.
-        """
+    def features(self) -> EngineFeatures:
+        """What the installed engine can do. Asks it again when it was replaced."""
         try:
             key = (str(self._binary), self._binary.stat().st_mtime)
         except OSError:
-            return b""
-        if self._help is None or self._help[:2] != key:
-            try:
-                result = subprocess.run(
-                    [str(self._binary), "--help"],
-                    stdin=subprocess.DEVNULL, capture_output=True, timeout=5,
-                )
-                text = result.stdout + result.stderr
-            except (OSError, subprocess.TimeoutExpired):
-                text = b""
-            self._help = (*key, text)
-            logger.info(
-                "Engine control socket: %s",
-                "yes" if b"--control-socket" in text else "not supported",
-            )
-        return self._help[2]
+            return EngineFeatures()
+        if self._features is None or self._features[0] != key:
+            self._features = (key, EngineFeatures.ask(self._binary))
+        return self._features[1]
 
     def _engine_has_control(self) -> bool:
         """Whether this engine knows ``--control-socket``."""
-        return b"--control-socket" in self._engine_help()
+        return self.features().allows("--control-socket")
 
     def _switch_live(self, assignments: list[WallpaperAssignment]) -> bool:
         """Show *assignments* on the running engine.
@@ -598,6 +591,11 @@ class BackendRunner:
         self._assignments = current
         return True
 
+    def _remember_options(self) -> None:
+        """The engine has the current options of every wallpaper."""
+        for assignment in self._assignments:
+            self._shown_options[assignment.monitor] = self._wallpaper_options(assignment)
+
     def _replace_process(self) -> None:
         """Start a new engine, and stop the old one once the new one draws."""
         old_process, old_control = self._process, self._control
@@ -632,6 +630,9 @@ class BackendRunner:
         else:
             time.sleep(1.0)
         if self._process is process and process.poll() is None:
+            with self._lock:
+                if self._paused and self._process is process:
+                    self._ask("set-playback", paused=True)
             self._announce(True)
 
     def _announce(self, running: bool) -> None:
@@ -681,6 +682,7 @@ class BackendRunner:
         """Stop the lwe process gracefully and join the monitor thread."""
         self._cancel_pending_debounce()
         with self._lock:
+            self._paused = False
             self._intentional_stop = True
             self._stop_event.set()
             self._stop_process()
@@ -691,9 +693,70 @@ class BackendRunner:
         if self._retire_thread and self._retire_thread.is_alive():
             self._retire_thread.join(timeout=_SIGTERM_TIMEOUT + 2.0)
 
+    def _has_playback(self) -> bool:
+        return "set-playback" in self.features().commands
+
+    def _ask(self, cmd: str, **fields: Any) -> bool:
+        """Send a request to the running engine. False if that didn't work."""
+        if self._control is None:
+            return False
+        try:
+            answer = self._control.request(cmd, timeout=3.0, **fields)
+        except OSError as exc:
+            logger.warning("The engine didn't answer to %s: %s", cmd, exc)
+            return False
+        if not answer.get("ok"):
+            logger.warning("The engine can't do %s: %s", cmd, answer.get("error"))
+            return False
+        return True
+
+    @property
+    def paused(self) -> bool:
+        """Whether the wallpapers stand still. False if they are gone."""
+        return self._paused
+
+    def pause(self) -> None:
+        """Stop everything that moves or makes a sound.
+
+        The picture stays, if the engine can do that. Otherwise it is stopped.
+        """
+        with self._lock:
+            waiting = self._debounce_timer is not None
+            if (self._alive() or waiting) and self._has_playback():
+                # An engine that is still starting is told when it's ready.
+                self._paused = True
+                if (
+                    not self._alive()
+                    or not self._engine_answers()
+                    or self._ask("set-playback", paused=True)
+                ):
+                    return
+        self.stop()
+
+    def resume(self) -> None:
+        """Go on after :meth:`pause`."""
+        with self._lock:
+            if not self._paused:
+                return
+            self._paused = False
+            if self._alive():
+                self._ask("set-playback", paused=False)
+
+    def _engine_answers(self) -> bool:
+        """Whether the engine has opened its socket yet."""
+        return self._control is not None and self._control.path.exists()
+
     def set_extra_props(self, props: dict[str, str]) -> None:
-        """Update dynamic --set-property overrides and restart lwe if running."""
+        """Change properties on top of the saved ones, for all wallpapers."""
         self._extra_props = dict(props)
+        with self._lock:
+            if self._control is not None and self._alive() and not self._screen_span:
+                if all(
+                    self._ask("set-properties", screen=a.monitor, properties=self._extra_props)
+                    for a in self._assignments
+                ):
+                    self._remember_options()
+                    return
         if self.is_running():
             self.restart()
 
@@ -736,6 +799,20 @@ class BackendRunner:
                 return False
 
             overrides = real_property_overrides(load_overrides(wallpaper_path))
+
+            if self._control is not None and not self._screen_span:
+                if not all(
+                    self._ask("set-properties", screen=a.monitor, properties=overrides)
+                    for a in matching
+                ):
+                    return False
+                for assignment in matching:
+                    self._shown_options[assignment.monitor] = self._wallpaper_options(assignment)
+                return True
+
+            # An engine that doesn't expect this signal would be ended by it.
+            if not self.features().allows("--properties-file"):
+                return False
 
             payload: dict[str, dict[str, str]] = {}
             if self._screen_span and len(self._assignments) > 1:
@@ -791,7 +868,8 @@ class BackendRunner:
         process_priority: str = "normal",
         video_hwaccel: str = "auto",
     ) -> None:
-        """Update playback settings and restart lwe if it is running."""
+        """Update playback settings. Restarts the engine only if it has to."""
+        before = self._launch_settings()
         self._fps_limit = fps_limit
         self._mute_audio = mute_audio
         self._volume = volume
@@ -812,13 +890,35 @@ class BackendRunner:
         self._transition_mode = transition_mode
         self._process_priority = process_priority
         self._video_hwaccel = video_hwaccel
-        if self.is_running():
-            self.restart()
+        if not self.is_running():
+            return
+        if self._launch_settings() == before and self._has_playback():
+            with self._lock:
+                if self._ask(
+                    "set-playback", fps=self._fps_limit, volume=self._volume, muted=self._mute_audio
+                ):
+                    return
+        self.restart()
+
+    def _launch_settings(self) -> tuple[str, list[str]]:
+        """Everything that only a new process can change."""
+        kept: list[str] = []
+        keep = True
+        for argument in self._build_command(self._assignments):
+            if argument.startswith("--"):
+                keep = argument not in _PLAYBACK_OPTIONS
+            if keep:
+                kept.append(argument)
+        return self._process_priority, kept
 
     def is_running(self) -> bool:
         """Return ``True`` if lwe is currently running."""
         with self._lock:
-            return self._process is not None and self._process.poll() is None
+            return self._alive()
+
+    def _alive(self) -> bool:
+        """Like is_running(), with the lock already held."""
+        return self._process is not None and self._process.poll() is None
 
     @property
     def pid(self) -> int | None:
@@ -843,11 +943,12 @@ class BackendRunner:
         if self._assets:
             cmd += ["--assets-dir", str(self._assets)]
 
-        if self._fps_limit > 0:
+        # 0 is no limit, which older engines don't know: they stay at their 30.
+        if self._fps_limit > 0 or self._has_playback():
             cmd += ["--fps", str(self._fps_limit)]
 
-        decoder = _DECODERS.get(self._video_hwaccel)
-        if decoder and b"--hwdec" in self._engine_help() and decoder.encode() in self._engine_help():
+        decoder = DECODERS.get(self._video_hwaccel)
+        if decoder and self.features().allows("--hwdec", decoder):
             cmd += ["--hwdec", decoder]
 
         # Audio
@@ -882,7 +983,7 @@ class BackendRunner:
             cmd.append("--disable-particles")
         if self._clamping and self._clamping != "clamp":
             cmd += ["--clamp", self._clamping]
-        if self._render_debug:
+        if self._render_debug and self._render_debug_type in RENDER_DEBUG_TYPES:
             cmd += ["--render-debug", self._render_debug_type]
 
         # Pre-load per-wallpaper overrides — used for both scaling and --set-property.
@@ -916,7 +1017,7 @@ class BackendRunner:
             for key, value in self._wallpaper_options(assignment)[2].items():
                 cmd += ["--set-property", f"{key}={value}"]
 
-        return cmd
+        return self.features().filter(cmd)
 
     def _wallpaper_options(
         self, assignment: WallpaperAssignment
