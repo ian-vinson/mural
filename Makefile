@@ -13,7 +13,7 @@ flatpak:
 		flatpak/io.github.ian_vinson.Mural.yml
 
 test:
-	pytest tests/
+	@scripts/run-tests.sh tests/
 
 clean:
 	rm -rf dist/ /tmp/mural-appimage-build /tmp/mural-flatpak-build
