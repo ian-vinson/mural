@@ -45,6 +45,7 @@ from PySide6.QtWidgets import (
     QCheckBox,
     QComboBox,
     QDialog,
+    QFileDialog,
     QFormLayout,
     QGridLayout,
     QGroupBox,
@@ -70,6 +71,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from mural.backend.features import engine_problem
 from mural.backend.runner import DECODERS, RENDER_DEBUG_TYPES
 
 _POWER_PRESETS = {
@@ -117,6 +119,7 @@ _DEFAULT_SETTINGS: dict[str, Any] = {
     "fullscreen_pause_only_active": False,
     "fullscreen_ignore_appids": [],
     "disable_mouse": False,
+    "engine_path": "",
     "disable_parallax": False,
     "disable_particles": False,
     "screen_span": False,
@@ -387,6 +390,7 @@ class SettingsTab(QWidget):
 
         layout.addWidget(self._build_monitors_section())
         layout.addWidget(self._build_playback_section())
+        layout.addWidget(self._build_engine_section())
         layout.addWidget(self._build_performance_section())
         layout.addWidget(self._build_playlist_section())
         layout.addWidget(self._build_schedule_section())
@@ -989,6 +993,56 @@ class SettingsTab(QWidget):
     # ------------------------------------------------------------------
     # Performance section
     # ------------------------------------------------------------------
+
+    def _build_engine_section(self) -> QGroupBox:
+        box = QGroupBox("Engine")
+        layout = QVBoxLayout(box)
+        note = QLabel("The program that draws the wallpapers. Usually Mural finds it on its own.")
+        note.setWordWrap(True)
+        note.setStyleSheet("font-size: 11px; color: #888;")
+        layout.addWidget(note)
+        row = QHBoxLayout()
+        self._engine_path_edit = QLineEdit()
+        self._engine_path_edit.setPlaceholderText("Find automatically")
+        self._engine_path_edit.editingFinished.connect(self._check_engine)
+        row.addWidget(self._engine_path_edit, 1)
+        browse = QPushButton("Browse…")
+        browse.clicked.connect(self._on_browse_engine)
+        row.addWidget(browse)
+        automatic = QPushButton("Automatic")
+        automatic.setToolTip("Find the engine automatically again")
+        automatic.clicked.connect(lambda: self._set_engine_path(""))
+        row.addWidget(automatic)
+        layout.addLayout(row)
+        self._engine_path_note = QLabel()
+        self._engine_path_note.setWordWrap(True)
+        self._engine_path_note.setStyleSheet("font-size: 11px; color: #FFB74D;")
+        self._engine_path_note.hide()
+        layout.addWidget(self._engine_path_note)
+        self._engine_in_use = QLabel("In use: unknown")
+        self._engine_in_use.setWordWrap(True)
+        self._engine_in_use.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+        self._engine_in_use.setStyleSheet("font-size: 11px; color: #888;")
+        layout.addWidget(self._engine_in_use)
+        return box
+
+    def _on_browse_engine(self) -> None:
+        start = self._engine_path_edit.text() or str(Path.home())
+        path, _ = QFileDialog.getOpenFileName(self, "Choose the engine's program", start)
+        if path:
+            self._set_engine_path(path)
+
+    def _set_engine_path(self, path: str) -> None:
+        self._engine_path_edit.setText(path)
+        self._check_engine()
+
+    def _check_engine(self) -> bool:
+        """Whether what was typed is an engine. Says so if it isn't."""
+        path = self._engine_path_edit.text().strip()
+        problem = engine_problem(Path(path).expanduser()) if path else ""
+        self._engine_path_note.setText(problem)
+        self._engine_path_note.setVisible(bool(problem))
+        return not problem
 
     def _build_performance_section(self) -> QGroupBox:
         box = QGroupBox("Performance")
@@ -2286,6 +2340,7 @@ class SettingsTab(QWidget):
         ci = self._clamping_combo.findText(clamping)
         if ci >= 0:
             self._clamping_combo.setCurrentIndex(ci)
+        self._engine_path_edit.setText(s.get("engine_path", ""))
         self._render_debug_chk.setChecked(s.get("render_debug", False))
         rd_type = s.get("render_debug_type", RENDER_DEBUG_TYPES[0])
         ri = self._render_debug_type_combo.findText(rd_type)
@@ -2393,6 +2448,11 @@ class SettingsTab(QWidget):
             for row in self._sched_rows
         ]
         return {
+            # Without a working engine there would be no wallpaper at all.
+            "engine_path": (
+                self._engine_path_edit.text().strip() if self._check_engine()
+                else self._settings.get("engine_path", "")
+            ),
             "fps_limit": self._fps_spin.value(),
             "mute_audio": self._mute_chk.isChecked(),
             "volume": self._volume_slider.value(),
@@ -2476,6 +2536,9 @@ class SettingsTab(QWidget):
         self._refresh_app_rule_status()
         self._refresh_schedule_status()
 
+        if not self._check_engine():
+            errors.append("the engine was not changed, the chosen file can't be used")
+
         if errors:
             self._status_label.setText("Saved with warnings: " + "; ".join(errors))
         else:
@@ -2534,6 +2597,11 @@ class SettingsTab(QWidget):
         if engine == self._engine:
             return
         self._engine = engine
+        name = f"{engine.get('name') or 'an engine that does not say its name'} {engine.get('version', '')}"
+        self._engine_in_use.setText(
+            f"In use: {name.strip()}\n{engine['path']}" if engine.get("path")
+            else "No engine was found."
+        )
 
         options = set(engine.get("options", []))
         needed = {

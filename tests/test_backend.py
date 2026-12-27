@@ -17,6 +17,7 @@ from unittest.mock import MagicMock, patch
 import pytest
 
 from mural.backend import runner as runner_mod
+from mural.backend import discovery
 from mural.backend.discovery import (
     DiscoveryResult,
     _BINARY_NAME,
@@ -115,6 +116,35 @@ class TestFindLweBinary:
         with patch("shutil.which", return_value=str(binary)):
             result = find_lwe_binary()
         assert result is not None
+
+
+class TestChooseEngine:
+    @staticmethod
+    def _program(path: Path) -> Path:
+        path.write_text("#!/bin/sh")
+        path.chmod(0o755)
+        return path
+
+    def test_order(self, tmp_path, monkeypatch):
+        settings = tmp_path / "settings.json"
+        monkeypatch.setattr(discovery, "SETTINGS_FILE", settings)
+        monkeypatch.setattr(discovery, "_service_engine", None)
+        monkeypatch.setattr(discovery, "_BINARY_SEARCH_DIRS", ())
+        chosen, env, service, path = (self._program(tmp_path / n) for n in ("a", "b", "c", "d"))
+        settings.write_text(json.dumps({"engine_path": str(chosen)}))
+        monkeypatch.setenv("MURAL_LWE_BINARY", str(env))
+        discovery.remember_engine(str(service))
+        with patch("shutil.which", return_value=str(path)):
+            assert find_lwe_binary() == chosen
+            chosen.unlink()
+            assert find_lwe_binary() == env
+            monkeypatch.delenv("MURAL_LWE_BINARY")
+            assert find_lwe_binary() == service
+            service.unlink()
+            assert find_lwe_binary() == path
+
+    def test_never_looks_in_downloads(self):
+        assert not any("Downloads" in folder for folder in discovery._BINARY_SEARCH_DIRS)
 
 
 class TestFindAssetsPath:

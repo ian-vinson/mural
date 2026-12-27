@@ -54,7 +54,7 @@ from dasbus.typing import Str, Bool, Double, Int, List, Dict, Variant
 
 from mural.adapters.plasma_desktop import PlasmaDesktop
 from mural.adapters.plasma_windows import PlasmaWindows, Windows
-from mural.backend.discovery import discover, DiscoveryResult
+from mural.backend.discovery import DiscoveryResult, discover, find_lwe_binary
 from mural.backend.runner import RUNTIME_DIR, BackendRunner, WallpaperAssignment
 from mural.config import config as _cfg, DOWNLOAD_DIR
 from mural.core.playlist import Playlist, PlaylistStore
@@ -334,35 +334,38 @@ class MuralCoreService(IMuralCore):
         self._sleep_sub_id: int | None = None
 
         _cfg.load()
-        if discovery.binary_found:
-            self._runner = BackendRunner(
-                binary_path=discovery.binary,          # type: ignore[arg-type]
-                assets_path=discovery.assets_path,
-                on_unexpected_exit=self._on_lwe_exit,
-                auto_restart=True,
-                fps_limit=int(_cfg.get("fps_limit", 30)),
-                mute_audio=bool(_cfg.get("mute_audio", False)),
-                volume=int(_cfg.get("volume", 80)),
-                no_automute=bool(_cfg.get("no_automute", False)),
-                no_audio_processing=bool(_cfg.get("no_audio_processing", False)),
-                fullscreen_pause=bool(_cfg.get("fullscreen_pause", True)),
-                fullscreen_pause_only_active=bool(_cfg.get("fullscreen_pause_only_active", False)),
-                fullscreen_ignore_appids=list(_cfg.get("fullscreen_ignore_appids", [])),
-                disable_mouse=bool(_cfg.get("disable_mouse", False)),
-                disable_parallax=bool(_cfg.get("disable_parallax", False)),
-                disable_particles=bool(_cfg.get("disable_particles", False)),
-                screen_span=bool(_cfg.get("screen_span", False)),
-                clamping=str(_cfg.get("clamping", "clamp")),
-                render_debug=bool(_cfg.get("render_debug", False)),
-                render_debug_type=str(_cfg.get("render_debug_type", "full")),
-                fade_transition=bool(_cfg.get("fade_transition", True)),
-                fade_duration_ms=int(_cfg.get("fade_duration_ms", 400)),
-                transition_mode=str(_cfg.get("transition_mode", "auto")),
-                process_priority=str(_cfg.get("process_priority", "normal")),
-                video_hwaccel=str(_cfg.get("video_hwaccel", "auto")),
-                on_running_changed=self._on_engine_running_changed,
-                on_screens_changed=self._on_screens_changed,
-            )
+        if discovery.binary is not None:
+            self._runner = self._create_runner(discovery.binary)
+
+    def _create_runner(self, binary: Path) -> BackendRunner:
+        return BackendRunner(
+            binary_path=binary,
+            assets_path=self._discovery.assets_path,
+            on_unexpected_exit=self._on_lwe_exit,
+            auto_restart=True,
+            fps_limit=int(_cfg.get("fps_limit", 30)),
+            mute_audio=bool(_cfg.get("mute_audio", False)),
+            volume=int(_cfg.get("volume", 80)),
+            no_automute=bool(_cfg.get("no_automute", False)),
+            no_audio_processing=bool(_cfg.get("no_audio_processing", False)),
+            fullscreen_pause=bool(_cfg.get("fullscreen_pause", True)),
+            fullscreen_pause_only_active=bool(_cfg.get("fullscreen_pause_only_active", False)),
+            fullscreen_ignore_appids=list(_cfg.get("fullscreen_ignore_appids", [])),
+            disable_mouse=bool(_cfg.get("disable_mouse", False)),
+            disable_parallax=bool(_cfg.get("disable_parallax", False)),
+            disable_particles=bool(_cfg.get("disable_particles", False)),
+            screen_span=bool(_cfg.get("screen_span", False)),
+            clamping=str(_cfg.get("clamping", "clamp")),
+            render_debug=bool(_cfg.get("render_debug", False)),
+            render_debug_type=str(_cfg.get("render_debug_type", "full")),
+            fade_transition=bool(_cfg.get("fade_transition", True)),
+            fade_duration_ms=int(_cfg.get("fade_duration_ms", 400)),
+            transition_mode=str(_cfg.get("transition_mode", "auto")),
+            process_priority=str(_cfg.get("process_priority", "normal")),
+            video_hwaccel=str(_cfg.get("video_hwaccel", "auto")),
+            on_running_changed=self._on_engine_running_changed,
+            on_screens_changed=self._on_screens_changed,
+        )
 
     # ------------------------------------------------------------------
     # Startup / shutdown
@@ -556,6 +559,8 @@ class MuralCoreService(IMuralCore):
         running = bool(self._runner and self._runner.is_running())
         pid = (self._runner.pid or 0) if self._runner else 0
         engine = self._runner.features().describe() if self._runner else {}
+        if self._runner:
+            engine["path"] = str(self._runner.binary)
         return {
             "running": GLib.Variant("b", running),
             "pid": GLib.Variant("i", pid),
@@ -595,6 +600,10 @@ class MuralCoreService(IMuralCore):
             fps_limit, mute_audio, volume, fullscreen_pause, disable_mouse,
             disable_parallax, disable_particles, screen_span, clamping, render_debug,
         )
+        binary = find_lwe_binary()
+        if binary is not None and self._runner is None:
+            self._runner = self._create_runner(binary)
+            self._apply_all()
         if self._runner:
             self._runner.update_playback(
                 fps_limit, mute_audio, fullscreen_pause,
@@ -616,6 +625,8 @@ class MuralCoreService(IMuralCore):
                 process_priority=str(_cfg.get("process_priority", "normal")),
                 video_hwaccel=str(_cfg.get("video_hwaccel", "auto")),
             )
+            if binary is not None:
+                self._runner.use_engine(binary)
         self._check_window_state_pause()
         self._manage_plasma_desktops()
         self._update_tick_timer()
@@ -1112,7 +1123,7 @@ class MuralCoreService(IMuralCore):
         """
         import subprocess as _sp
 
-        binary = self._discovery.binary if self._discovery.binary_found else None
+        binary = self._runner.binary if self._runner else None
         if not binary:
             logger.debug("sddm-screenshot: lwe binary not found")
             return False

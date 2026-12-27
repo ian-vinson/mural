@@ -46,6 +46,8 @@ _DEFAULTS: dict[str, Any] = {
     "quality_profile": "Medium",
     # Playlist
     "playlist_interval_minutes": 0,
+    # The engine to use, empty to look for one
+    "engine_path": "",
     # Autostart
     "autostart": True,
     # Plasma: show the wallpaper behind the desktop icons

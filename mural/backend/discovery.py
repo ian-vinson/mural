@@ -28,11 +28,14 @@ variables for development and packaging purposes:
 
 from __future__ import annotations
 
+import json
 import logging
 import os
 import shutil
 from dataclasses import dataclass
 from pathlib import Path
+
+from mural.config import SETTINGS_FILE
 
 logger = logging.getLogger(__name__)
 
@@ -46,11 +49,12 @@ _BINARY_SEARCH_DIRS: tuple[str, ...] = (
     "/usr/local/bin",
     "/opt/linux-wallpaperengine",
     "/opt/linux-wallpaperengine/bin",
-    # Mural lwe fork — local build output (development use)
-    str(Path("~/Downloads/linux-wallpaperengine/build/output").expanduser()),
 )
 
 # Relative path from the Steam root to the wallpaper_engine assets directory.
+# What the service said it uses. The app may not have its environment.
+_service_engine: Path | None = None
+
 _ASSETS_RELATIVE = Path("steamapps/common/wallpaper_engine")
 
 # Ordered Steam root candidates (expanded at call-time so ~ resolves correctly).
@@ -94,37 +98,70 @@ class DiscoveryResult:
 # Binary discovery
 # ---------------------------------------------------------------------------
 
+def is_program(path: Path) -> bool:
+    """Whether *path* is a file that can be started."""
+    return path.is_file() and os.access(path, os.X_OK)
+
+
+def chosen_engine() -> str:
+    """The engine chosen in the settings, or an empty text to look for one."""
+    try:
+        settings = json.loads(SETTINGS_FILE.read_text(encoding="utf-8"))
+        return str(settings.get("engine_path") or "").strip()
+    except (OSError, ValueError, AttributeError):
+        return ""
+
+
+def remember_engine(path: str) -> None:
+    """Use the engine at *path* if nothing else was chosen here."""
+    global _service_engine
+    _service_engine = Path(path) if path else None
+
+
 def find_lwe_binary() -> Path | None:
     """Locate the ``linux-wallpaperengine`` binary.
 
     Search order:
 
-    1. ``MURAL_LWE_BINARY`` environment variable (absolute path).
-    2. ``PATH`` via :func:`shutil.which`.
-    3. Well-known installation directories (AUR, opt, manual installs).
+    1. The engine chosen in the settings.
+    2. ``MURAL_LWE_BINARY`` environment variable (absolute path).
+    3. The engine the service uses, see :func:`remember_engine`.
+    4. ``PATH`` via :func:`shutil.which`.
+    5. Well-known installation directories (AUR, opt, manual installs).
 
     Returns:
         Absolute :class:`~pathlib.Path` to the binary, or ``None``.
     """
-    # 1. Environment variable override.
+    # 1. What somebody chose counts more than anything else.
+    chosen = chosen_engine()
+    if chosen:
+        p = Path(chosen).expanduser()
+        if is_program(p):
+            return p
+        logger.warning("The engine chosen in the settings can't be started: %s", p)
+
+    # 2. Environment variable override.
     env_override = os.environ.get("MURAL_LWE_BINARY", "").strip()
     if env_override:
         p = Path(env_override)
-        if p.is_file() and os.access(p, os.X_OK):
+        if is_program(p):
             logger.debug("lwe binary from MURAL_LWE_BINARY: %s", p)
             return p
         logger.warning(
             "MURAL_LWE_BINARY is set to %r but the file is not executable", env_override
         )
 
-    # 2. PATH search.
+    if _service_engine is not None and is_program(_service_engine):
+        return _service_engine
+
+    # 4. PATH search.
     which_result = shutil.which(_BINARY_NAME)
     if which_result:
         p = Path(which_result).resolve()
         logger.debug("lwe binary found on PATH: %s", p)
         return p
 
-    # 3. Well-known directories.
+    # 5. Well-known directories.
     for directory in _BINARY_SEARCH_DIRS:
         candidate = Path(directory) / _BINARY_NAME
         if candidate.is_file() and os.access(candidate, os.X_OK):
@@ -136,7 +173,7 @@ def find_lwe_binary() -> Path | None:
         "Recommended: build the Mural fork for best compatibility — "
         "https://github.com/ian-vinson/linux-wallpaperengine. "
         "Standard AUR install: paru -S linux-wallpaperengine-git. "
-        "Or set MURAL_LWE_BINARY to a custom binary path."
+        "Or choose it in Mural's settings."
     )
     return None
 
@@ -239,6 +276,6 @@ def require_binary() -> Path:
             "For best wallpaper compatibility, build the Mural fork: "
             "https://github.com/ian-vinson/linux-wallpaperengine. "
             "Standard install: paru -S linux-wallpaperengine-git. "
-            "Or set the MURAL_LWE_BINARY environment variable."
+            "Or choose it in Mural's settings."
         )
     return binary

@@ -760,6 +760,20 @@ class BackendRunner:
         if self.is_running():
             self.restart()
 
+    @property
+    def binary(self) -> Path:
+        """The engine in use."""
+        return self._binary
+
+    def use_engine(self, binary: Path) -> None:
+        """Use another engine from now on."""
+        if binary == self._binary:
+            return
+        logger.info("Changing the engine to %s", binary)
+        self._binary = binary
+        if self.is_running():
+            self.restart()
+
     def restart(self) -> None:
         """Restart lwe with the current assignments."""
         self._cancel_pending_debounce()

@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import json
 import logging
+import os
 import re
 import subprocess
 from collections.abc import Iterable
@@ -105,6 +106,17 @@ class EngineFeatures:
             "commands": sorted(self.commands),
             "choices": self.choices,
         }
+
+
+def engine_problem(binary: Path) -> str:
+    """Why *binary* can't be used as the engine, for people to read. Empty if it can."""
+    if not binary.exists():
+        return "This file doesn't exist."
+    if not binary.is_file() or not os.access(binary, os.X_OK):
+        return "This isn't a program that can be started."
+    if "--screen-root" not in EngineFeatures.ask(binary).options:
+        return "This program isn't a wallpaper engine that Mural can use."
+    return ""
 
 
 def _run(binary: Path, option: str, stderr: bool = True) -> str:
