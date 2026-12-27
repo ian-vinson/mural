@@ -31,6 +31,8 @@ All notable changes to Mural are documented here.
 ### Removed
 - The "Ping-pong" and "Video loop default" settings. They never did anything.
 - Looking for the engine in `~/Downloads`.
+- Modules nothing used: `wallpaper_manager`, `playlist_manager`, `playlist_store`, `autostart`, `formats` and the
+  second client for the platform. Matugen was never connected, so it's no longer promised.
 
 ### Security
 - The platform server doesn't start without a real `JWT_SECRET`.

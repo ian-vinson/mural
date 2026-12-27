@@ -3,7 +3,7 @@
 # Mural — Animated Wallpaper Platform for Linux
 # GPL v3 — see LICENSE
 
-"""Tests for mural/backend/ — discovery, formats, and runner."""
+"""Tests for mural/backend/ — discovery and runner."""
 
 import json
 import os
@@ -21,12 +21,6 @@ from mural.backend.discovery import (
     _BINARY_NAME,
     find_assets_path,
     find_lwe_binary,
-)
-from mural.backend.formats import (
-    WallpaperType,
-    detect_type,
-    find_preview_image,
-    is_supported,
 )
 from mural.backend.features import EngineFeatures
 from mural.core import options
@@ -164,61 +158,6 @@ class TestFindAssetsPath:
 # Formats
 # ---------------------------------------------------------------------------
 
-class TestDetectType:
-    def test_mp4_is_video(self, tmp_path):
-        f = tmp_path / "wallpaper.mp4"
-        f.write_bytes(b"")
-        assert detect_type(f) == WallpaperType.VIDEO
-
-    def test_webm_is_video(self, tmp_path):
-        f = tmp_path / "wallpaper.webm"
-        f.write_bytes(b"")
-        assert detect_type(f) == WallpaperType.VIDEO
-
-    def test_jpg_is_image(self, tmp_path):
-        f = tmp_path / "bg.jpg"
-        f.write_bytes(b"")
-        assert detect_type(f) == WallpaperType.IMAGE
-
-    def test_scene_directory(self, tmp_path):
-        (tmp_path / "project.json").write_text('{"type": "scene"}')
-        assert detect_type(tmp_path) == WallpaperType.SCENE
-
-    def test_web_directory(self, tmp_path):
-        (tmp_path / "index.html").write_text("<html/>")
-        assert detect_type(tmp_path) == WallpaperType.WEB
-
-    def test_unknown_extension(self, tmp_path):
-        f = tmp_path / "file.xyz"
-        f.write_bytes(b"")
-        assert detect_type(f) == WallpaperType.UNKNOWN
-
-    def test_is_supported(self, tmp_path):
-        f = tmp_path / "wallpaper.mp4"
-        f.write_bytes(b"")
-        assert is_supported(f)
-
-    def test_not_supported(self, tmp_path):
-        f = tmp_path / "doc.pdf"
-        f.write_bytes(b"")
-        assert not is_supported(f)
-
-
-class TestFindPreviewImage:
-    def test_image_file_returns_itself(self, tmp_path):
-        f = tmp_path / "bg.png"
-        f.write_bytes(b"")
-        assert find_preview_image(f) == f
-
-    def test_finds_preview_jpg(self, tmp_path):
-        preview = tmp_path / "preview.jpg"
-        preview.write_bytes(b"")
-        assert find_preview_image(tmp_path) == preview
-
-    def test_returns_none_no_preview(self, tmp_path):
-        assert find_preview_image(tmp_path) is None
-
-
 # ---------------------------------------------------------------------------
 # Runner
 # ---------------------------------------------------------------------------
@@ -325,9 +264,9 @@ class TestOrphanScoping:
 
         with patch.object(runner_mod.psutil, "process_iter", return_value=[other_proc]), \
              patch.object(runner_mod.subprocess, "Popen", return_value=fake_popen), \
-             patch.object(runner_mod.os, "getpgid") as mock_getpgid, \
+             patch.object(runner_mod.os, "getpgid"), \
              patch.object(runner_mod.os, "killpg") as mock_killpg, \
-             patch.object(runner_mod.threading, "Thread") as mock_thread:
+             patch.object(runner_mod.threading, "Thread"):
             runner._start_process()
 
         assert not other_proc.terminate_called
@@ -407,7 +346,7 @@ class TestOrphanScoping:
 
         with patch.object(runner_mod.psutil, "process_iter", return_value=[]), \
              patch.object(runner_mod.subprocess, "Popen", return_value=fake_popen), \
-             patch.object(runner_mod.threading, "Thread") as mock_thread:
+             patch.object(runner_mod.threading, "Thread"):
             runner._start_process()
 
         assert pid_file.read_text(encoding="utf-8").strip() == "13579"

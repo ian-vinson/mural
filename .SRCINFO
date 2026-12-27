@@ -19,7 +19,6 @@ pkgbase = mural-git
 	depends = python-gobject
 	depends = linux-wallpaperengine-git
 	optdepends = python-pywal: system color scheme integration
-	optdepends = matugen: Material You color scheme integration
 	optdepends = openrgb: RGB hardware sync
 	optdepends = waybar: Waybar module support
 	optdepends = nvidia-utils: NVIDIA GPU memory monitoring

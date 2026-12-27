@@ -113,7 +113,6 @@ LINUX RICING INTEGRATION
 - Clickable swatches in preview panel — click to copy HEX
 - Export palette to ~/.cache/mural/current_palette.json for scripts/Waybar
 - Pywal integration: run wal on wallpaper change, primary or last-changed monitor
-- Matugen integration: Material You theming via matugen image <path>
 - Hyprland IPC sync: set active/inactive border colors via Unix socket
 - OpenRGB sync: set all RGB devices to dominant wallpaper color
 - OpenRGB color source: dominant / secondary / tertiary / average
@@ -184,7 +183,6 @@ Required:
 Optional:
   - Steam + Wallpaper Engine: for local Workshop file compatibility
   - python-pywal: system color scheme integration
-  - matugen: Material You color scheme (popular with Hyprland/niri)
   - openrgb: RGB hardware sync (enable SDK Server in OpenRGB settings)
   - waybar: Waybar module support
   - nvidia-utils or rocm-smi: GPU memory monitoring
@@ -240,7 +238,6 @@ Manual:
 
 Optional integrations:
   sudo pacman -S python-pywal    # pywal theming
-  paru -S matugen                # Material You theming
   # Enable both in Settings → Linux Integration
 
 ---
@@ -282,8 +279,7 @@ RICING WORKFLOW
 4. Use in Waybar, Hyprland, Rofi:
      cat ~/.cache/mural/current_palette.json
 5. Enable pywal in Settings → Linux Integration → auto-themes terminal
-6. Enable matugen for Material You theming on Hyprland/niri
-7. Enable Hyprland IPC sync → border colors match wallpaper automatically
+6. Enable Hyprland IPC sync → border colors match wallpaper automatically
 
 Palette JSON format:
   {
@@ -415,8 +411,6 @@ RELATED PROJECTS
 - pywal by dylanaraps
   https://github.com/dylanaraps/pywal
 
-- matugen by InioX
-  https://github.com/InioX/matugen
 
 - Variety Wallpaper Changer
   https://github.com/varietywalls/variety
@@ -447,6 +441,5 @@ ACKNOWLEDGEMENTS
 - Almamu and linux-wallpaperengine contributors
 - catsout and CaptSilver for wallpaper-engine-kde-plugin
 - dylanaraps for pywal
-- InioX for matugen
 - The KDE team for Plasma 6 documentation
 - r/unixporn for keeping Linux desktop customization alive

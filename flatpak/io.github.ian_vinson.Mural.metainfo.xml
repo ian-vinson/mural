@@ -9,7 +9,7 @@
     <p>Mural is an open source animated wallpaper platform for Linux.
     Set video, scene, and web-based animated wallpapers on your desktop
     with session persistence, multi-monitor support, and native Linux
-    ricing integrations including pywal, matugen, Hyprland IPC, and
+    ricing integrations including pywal, Hyprland IPC, and
     OpenRGB.</p>
     <p>Features:</p>
     <ul>
@@ -17,7 +17,7 @@
       <li>Multi-monitor with independent per-monitor assignments</li>
       <li>Playlist system with shuffle, auto-rotate, and drag-and-drop</li>
       <li>KDE Plasma 6 integration (Wayland + X11)</li>
-      <li>pywal, matugen, Hyprland IPC, and OpenRGB integration</li>
+      <li>pywal, Hyprland IPC, and OpenRGB integration</li>
       <li>Session persistence via systemd user service</li>
     </ul>
   </description>

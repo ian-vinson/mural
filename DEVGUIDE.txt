@@ -89,24 +89,19 @@ mural/
 │   │   └── discovery.py        # Find lwe binary + Wallpaper Engine assets
 │   │
 │   ├── utils/
-│   │   ├── palette.py          # extract_palette(), apply_pywal(), apply_matugen()
+│   │   ├── palette.py          # extract_palette(), apply_pywal()
 │   │   ├── properties.py       # Parse project.json properties, load/save overrides
 │   │   ├── thumbnail_gen.py    # lwe --screenshot thumbnail generation
 │   │   ├── openrgb.py          # OpenRGB SDK TCP client
 │   │   ├── mpris.py            # MPRIS2 D-Bus media query
 │   │   ├── hyprland.py         # Hyprland IPC Unix socket client
-│   │   ├── matugen.py          # matugen CLI wrapper
+│   │   ├── matugen.py          # matugen CLI wrapper (not connected yet)
 │   │   └── gpu_monitor.py      # nvidia-smi / rocm-smi VRAM polling
 │   │
-│   ├── waybar/
-│   │   ├── mural-waybar.py     # Waybar custom module script
-│   │   ├── mural-waybar.css    # Waybar CSS for the module
-│   │   └── README.md           # Waybar setup instructions
-│   │
-│   └── platform/               # Mural content platform client
-│       ├── client.py
-│       ├── models.py
-│       └── cache.py
+│   └── waybar/
+│       ├── mural-waybar.py     # Waybar custom module script
+│       ├── mural-waybar.css    # Waybar CSS for the module
+│       └── README.md           # Waybar setup instructions
 │
 ├── plasma-plugin/              # KDE Plasma 6 wallpaper plugin
 │   ├── metadata.json
@@ -123,8 +118,7 @@ mural/
 │
 └── tests/
     ├── test_detection.py
-    ├── test_backend.py
-    └── test_platform_client.py
+    └── test_backend.py
 
 ---
 
