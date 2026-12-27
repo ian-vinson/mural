@@ -1159,6 +1159,9 @@ class _PreviewPanel(QWidget):
         _st = _ls()
         fade_enabled = bool(_st.get("fade_transition", True))
         fade_ms = int(_st.get("fade_duration_ms", 400))
+        # The fade to black hides a gap. Without a gap it would only add one.
+        if fade_enabled and self._switches_live():
+            fade_enabled = False
 
         path = self._current_info.path
 
@@ -1176,6 +1179,14 @@ class _PreviewPanel(QWidget):
             self._fade_overlay.do_transition(duration_ms=fade_ms, on_peak=_do_set)
         else:
             _do_set()
+
+    def _switches_live(self) -> bool:
+        """Whether the running engine changes wallpapers without a gap."""
+        try:
+            value = self._core.GetStatus().get("switches_live", False)
+            return bool(value.unpack() if hasattr(value, "unpack") else value)
+        except Exception:
+            return False
 
     def _on_download(self) -> None:
         """Delegate download to the platform tab."""

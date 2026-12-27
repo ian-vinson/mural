@@ -536,6 +536,7 @@ class MuralCoreService(IMuralCore):
         return {
             "running": GLib.Variant("b", running),
             "pid": GLib.Variant("i", pid),
+            "switches_live": GLib.Variant("b", bool(running and self._runner.switches_live)),
             "monitors": GLib.Variant("as", self.GetMonitors()),
             "desktop": GLib.Variant("s", self._detection.desktop),
             "session": GLib.Variant("s", self._detection.session),
@@ -588,8 +589,8 @@ class MuralCoreService(IMuralCore):
                 process_priority=str(_cfg.get("process_priority", "normal")),
                 video_hwaccel=str(_cfg.get("video_hwaccel", "auto")),
             )
-        self._update_tick_timer()
         self._manage_plasma_desktops()
+        self._update_tick_timer()
         # Re-evaluate pause conditions and schedule with updated config.
         self._check_battery_pause()
         self._check_app_rule_pause()
@@ -745,8 +746,8 @@ class MuralCoreService(IMuralCore):
             return False  # battery or app rule has suspended playback
 
         active = self._monitor_manager.active_assignments()
-        if not active:
         self._manage_plasma_desktops()
+        if not active:
             logger.info("No active wallpaper assignments — lwe not started")
             return True
 
@@ -761,7 +762,6 @@ class MuralCoreService(IMuralCore):
             logger.error("Failed to start lwe: %s", exc)
             return False
 
-    def _on_lwe_exit(self, returncode: int) -> None:
     def _start_plasma_desktop(self) -> None:
         if self._detection.desktop != "plasma" or self._detection.session != "wayland":
             return
@@ -804,6 +804,7 @@ class MuralCoreService(IMuralCore):
 
         GLib.idle_add(_update)
 
+    def _on_lwe_exit(self, returncode: int) -> None:
         logger.warning("lwe exited unexpectedly (returncode=%d); auto-restart handled by runner",
                        returncode)
 
