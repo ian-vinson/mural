@@ -21,7 +21,6 @@ depends=(
 )
 optdepends=(
     'python-pywal: system color scheme integration'
-    'matugen: Material You color scheme integration'
     'openrgb: RGB hardware sync'
     'waybar: Waybar module support'
     'nvidia-utils: NVIDIA GPU memory monitoring'
@@ -47,7 +46,7 @@ pkgver() {
 
 build() {
     cd "$pkgname"
-    python -m build --wheel --no-isolation
+    python -P -m build --wheel --no-isolation
 }
 
 package() {
