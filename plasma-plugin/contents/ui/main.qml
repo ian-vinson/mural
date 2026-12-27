@@ -30,6 +30,10 @@
  *
  * Plasma then gets the mouse instead of the engine, so it's passed on to the
  * Core Service. While no engine is running, the previous picture is shown.
+ *
+ * Credit: the first version of this plugin (June 2026) was written with
+ * wallpaper-engine-kde-plugin by catsout and contributors as its reference:
+ * https://github.com/catsout/wallpaper-engine-kde-plugin
  */
 
 import QtQuick
