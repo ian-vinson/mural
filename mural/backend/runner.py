@@ -274,8 +274,10 @@ class BackendRunner:
         process_priority: str = "normal",
         video_hwaccel: str = "auto",
         on_running_changed: Callable[[bool], None] | None = None,
+        on_screens_changed: Callable[[dict], None] | None = None,
     ) -> None:
         self._on_running_changed = on_running_changed
+        self._on_screens_changed = on_screens_changed
         self._binary = Path(binary_path)
         self._assets = Path(assets_path) if assets_path else None
         self._on_unexpected_exit = on_unexpected_exit
@@ -569,6 +571,11 @@ class BackendRunner:
                     logger.info("Now showing %s on %s", assignment.wallpaper, assignment.monitor)
                     self._shown_options[assignment.monitor] = wanted
                     current.append(assignment)
+                elif answer.get("code") == "screens-off":
+                    # Nothing to see now. This is asked again once one is back.
+                    logger.info("Every monitor is off, changing the wallpaper later")
+                    if old:
+                        current.append(old)
                 elif answer.get("code") == "load-failed" and old:
                     # A restart would fail too, and show nothing at all.
                     logger.error(
@@ -1076,6 +1083,23 @@ class BackendRunner:
                 name="lwe-ready",
                 daemon=True,
             ).start()
+
+        if self._on_screens_changed and self._control is not None:
+            threading.Thread(
+                target=self._listen_for_screens,
+                args=(self._process, self._control, self._on_screens_changed),
+                name="lwe-screens",
+                daemon=True,
+            ).start()
+
+    @staticmethod
+    def _listen_for_screens(
+        process: "subprocess.Popen[bytes]",
+        control: EngineControl,
+        on_screens: Callable[[dict], None],
+    ) -> None:
+        if control.wait_ready(_READY_TIMEOUT, lambda: process.poll() is not None):
+            control.listen(on_screens)
 
     def _forget_control(self) -> None:
         """The engine is gone: drop its socket and tell whoever listens."""

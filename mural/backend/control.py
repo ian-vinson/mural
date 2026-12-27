@@ -16,6 +16,7 @@ import logging
 import socket
 import threading
 import time
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
@@ -74,6 +75,27 @@ class EngineControl:
                 pass  # still starting
             time.sleep(0.05)
         return False
+
+    def listen(self, on_screens: Callable[[dict[str, Any]], None]) -> None:
+        """Report the connected monitors, now and whenever they change.
+
+        Returns when the engine is gone, or right away if it can't do this.
+        """
+        try:
+            with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as sock:
+                sock.connect(str(self.path))
+                sock.sendall(b'{"cmd":"subscribe"}\n')
+                with sock.makefile(encoding="utf-8", errors="replace") as lines:
+                    for line in lines:
+                        message = json.loads(line)
+                        if message.get("ok") is False:
+                            logger.debug("The engine doesn't report monitors: %s", message)
+                            return
+                        connected = message.get("connected")
+                        if isinstance(connected, dict):
+                            on_screens(connected)
+        except (OSError, ValueError, AttributeError) as exc:
+            logger.debug("Stopped listening to the engine: %s", exc)
 
     def pointer(self, screen: str, x: float, y: float, left: bool, right: bool) -> None:
         """Move the pointer. Never blocks: a movement that can't be sent is dropped."""

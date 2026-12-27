@@ -66,6 +66,9 @@ logger = logging.getLogger(__name__)
 DBUS_SERVICE_NAME = "com.mural.Core"
 DBUS_OBJECT_PATH = "/com/mural/Core"
 
+# How often to look for monitors while the engine should run but doesn't.
+_MONITOR_RETRY_SECONDS = 5
+
 
 # ---------------------------------------------------------------------------
 # D-Bus interface specification
@@ -106,6 +109,10 @@ class IMuralCore:
 
     def GetMonitors(self) -> List[Str]:
         """Return the names of all connected monitors."""
+        ...
+
+    def DetectMonitors(self) -> List[Str]:
+        """Look for monitors again and return the names of the connected ones."""
         ...
 
     def SetEnabled(self, enabled: Bool) -> None:
@@ -314,6 +321,8 @@ class MuralCoreService(IMuralCore):
         # Wallpaper behind the desktop icons, on Plasma Wayland only
         self._plasma_desktop: PlasmaDesktop | None = None
 
+        self._monitor_update_id: int | None = None
+
         # D-Bus signal subscriptions (ScreenSaver + ActivityManager + sleep)
         self._gio_conn = None
         self._system_conn = None
@@ -349,6 +358,7 @@ class MuralCoreService(IMuralCore):
                 process_priority=str(_cfg.get("process_priority", "normal")),
                 video_hwaccel=str(_cfg.get("video_hwaccel", "auto")),
                 on_running_changed=self._on_engine_running_changed,
+                on_screens_changed=self._on_screens_changed,
             )
 
     # ------------------------------------------------------------------
@@ -370,6 +380,7 @@ class MuralCoreService(IMuralCore):
 
         self._start_plasma_desktop()
         self._apply_all()
+        GLib.timeout_add_seconds(_MONITOR_RETRY_SECONDS, self._retry_without_monitors)
         self._update_tick_timer()
 
         self._battery_timer_id = GLib.timeout_add_seconds(60, self._on_battery_tick)
@@ -454,6 +465,12 @@ class MuralCoreService(IMuralCore):
     def GetMonitors(self) -> list[str]:  # type: ignore[override]
         if not self._monitor_manager.monitors:
             self._monitor_manager.detect()
+        return [m.name for m in self._monitor_manager.monitors]
+
+    def DetectMonitors(self) -> list[str]:  # type: ignore[override]
+        before = self._monitor_manager.monitors
+        if self._monitor_manager.detect() != before:
+            self._apply_all()
         return [m.name for m in self._monitor_manager.monitors]
 
     def SetEnabled(self, enabled: bool) -> None:  # type: ignore[override]
@@ -803,6 +820,47 @@ class MuralCoreService(IMuralCore):
             return False
 
         GLib.idle_add(_update)
+
+    def _on_screens_changed(self, connected: dict[str, Any]) -> None:
+        """Called from the runner's threads with the monitors the engine sees."""
+        def _schedule() -> bool:
+            # Several changes arrive together, and KDE needs a moment as well.
+            if self._monitor_update_id is not None:
+                GLib.source_remove(self._monitor_update_id)
+            self._monitor_update_id = GLib.timeout_add(500, _update)
+            return False
+
+        def _update() -> bool:
+            self._monitor_update_id = None
+            known = {(m.name, m.x, m.y) for m in self._monitor_manager.monitors}
+            now = {(name, area["x"], area["y"]) for name, area in connected.items()}
+            if now and now != known:
+                logger.info("Monitors changed: %s", ", ".join(sorted(connected)))
+                self._monitor_manager.detect()
+                self._apply_all()
+            return False
+
+        GLib.idle_add(_schedule)
+
+    def _retry_without_monitors(self) -> bool:
+        """Start again once a monitor is back.
+
+        The engine can't run without one, for example when the PC wakes up
+        before its monitors do, and is only restarted a few times.
+        """
+        if (
+            self._runner
+            and self._enabled
+            and not self._pause_reasons
+            and self._monitor_manager.active_assignments()
+            and not self._runner.is_running()
+        ):
+            before = {m.name for m in self._monitor_manager.monitors}
+            now = {m.name for m in self._monitor_manager.detect()}
+            if now - before:
+                logger.info("Monitors are back: %s", ", ".join(sorted(now - before)))
+                self._apply_all()
+        return True  # keep checking
 
     def _on_lwe_exit(self, returncode: int) -> None:
         logger.warning("lwe exited unexpectedly (returncode=%d); auto-restart handled by runner",

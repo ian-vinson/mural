@@ -145,6 +145,33 @@ def normalize_monitor_name(raw: str) -> str:
 # ---------------------------------------------------------------------------
 
 def _detect_via_kscreen() -> list[Monitor]:
+    """Ask KDE for the monitors that are on, with their place on the desktop."""
+    try:
+        result = subprocess.run(
+            ["kscreen-doctor", "-j"], capture_output=True, text=True, timeout=5
+        )
+        outputs = json.loads(result.stdout)["outputs"]
+        return [_monitor_from_kscreen(output) for output in outputs if output["enabled"]]
+    except (OSError, subprocess.TimeoutExpired, ValueError, KeyError, TypeError) as exc:
+        logger.debug("No JSON from kscreen-doctor (%s), trying its text", exc)
+        return _detect_via_kscreen_text()
+
+
+def _monitor_from_kscreen(output: dict) -> Monitor:
+    # Sizes are in pixels, places on the desktop in scaled units.
+    scale = float(output.get("scale") or 1)
+    return Monitor(
+        name=normalize_monitor_name(output["name"]),
+        width=round(output["size"]["width"] / scale),
+        height=round(output["size"]["height"] / scale),
+        x=int(output["pos"]["x"]),
+        y=int(output["pos"]["y"]),
+        is_primary=output.get("priority") == 1,
+        connected=bool(output["connected"]),
+    )
+
+
+def _detect_via_kscreen_text() -> list[Monitor]:
     """Parse ``kscreen-doctor -o`` output into a list of :class:`Monitor` objects.
 
     Returns an empty list if kscreen-doctor is not available or fails.
@@ -372,9 +399,12 @@ class MonitorManager:
             if not monitors:
                 monitors = _detect_via_xrandr()
 
+        before = self._monitors
         self._monitors = [m for m in monitors if m.connected]
 
-        if not self._monitors:
+        if before and self._monitors == before:
+            pass  # nothing new to log
+        elif not self._monitors:
             logger.warning(
                 "No connected monitors detected. "
                 "Ensure kscreen-doctor or xrandr is available."
