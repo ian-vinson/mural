@@ -37,6 +37,12 @@ from mural.backend.runner import _DEBOUNCE_SECONDS, BackendRunner, WallpaperAssi
 _PAST_DEBOUNCE = _DEBOUNCE_SECONDS + 0.15
 
 
+@pytest.fixture(autouse=True)
+def _engine_without_control_socket(monkeypatch):
+    """Don't start the tests' stand-in binaries to ask what they support."""
+    monkeypatch.setattr(BackendRunner, "_engine_has_control", lambda self: False)
+
+
 class _FakeProc:
     """Synthetic process for orphan-scoping tests (#49).
 

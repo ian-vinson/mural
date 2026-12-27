@@ -47,6 +47,7 @@ from typing import Callable
 
 import psutil
 
+from mural.backend.control import EngineControl
 from mural.utils.properties import load_overrides, parse_properties, real_property_overrides
 
 logger = logging.getLogger(__name__)
@@ -67,14 +68,19 @@ _DEBOUNCE_SECONDS = 0.2
 # pass --properties-file even when nothing has been pushed to it yet.
 _PROPERTIES_FILE = Path("~/.config/mural/live_properties.json").expanduser()
 
+# How long a new engine may take to draw its first frame before the old one is
+# stopped anyway, and how long loading one wallpaper may take.
+_READY_TIMEOUT = 8.0
+_LOAD_TIMEOUT = 20.0
+
 # Records the PID of the lwe process this user's Mural instance most
 # recently launched. XDG_RUNTIME_DIR (tmpfs, cleared on logout/reboot) so a
 # stale file can only ever point at a PID from the current login session —
 # never one recycled across a reboot. Used by kill_orphans() (#49) to find
 # a leftover process from a crashed previous mural-core instance precisely,
 # instead of guessing from the process table.
-_RUNTIME_DIR = Path(os.environ.get("XDG_RUNTIME_DIR", f"/run/user/{os.getuid()}")) / "mural"
-_PID_FILE = _RUNTIME_DIR / "lwe.pid"
+RUNTIME_DIR = Path(os.environ.get("XDG_RUNTIME_DIR", f"/run/user/{os.getuid()}")) / "mural"
+_PID_FILE = RUNTIME_DIR / "lwe.pid"
 
 
 def _is_mural_lwe_process(cmdline: list[str]) -> bool:
@@ -92,6 +98,19 @@ def _is_mural_lwe_process(cmdline: list[str]) -> bool:
     """
     marker = str(_PROPERTIES_FILE)
     return marker in cmdline
+
+
+def _in_group(pid: int, leader: int) -> bool:
+    """Whether *pid* is the engine *leader* or one of its helper processes.
+
+    Web wallpapers have helpers with the same command line as the engine.
+    """
+    if pid == leader:
+        return True
+    try:
+        return os.getpgid(pid) == leader
+    except OSError:
+        return False
 
 
 def _read_pid_file() -> int | None:
@@ -208,6 +227,9 @@ class BackendRunner:
             least ``restart_grace_seconds``.
         restart_grace_seconds: Seconds a process must run before its
             restart counter is considered reset.
+        on_running_changed: Optional callback, called from a background
+            thread with ``True`` once the engine is drawing and ``False``
+            once it stopped.
     """
 
     def __init__(
@@ -238,7 +260,9 @@ class BackendRunner:
         transition_mode: str = "auto",
         process_priority: str = "normal",
         video_hwaccel: str = "auto",
+        on_running_changed: Callable[[bool], None] | None = None,
     ) -> None:
+        self._on_running_changed = on_running_changed
         self._binary = Path(binary_path)
         self._assets = Path(assets_path) if assets_path else None
         self._on_unexpected_exit = on_unexpected_exit
@@ -281,6 +305,13 @@ class BackendRunner:
         # Debounce state for start() — see _DEBOUNCE_SECONDS.
         self._debounce_timer: threading.Timer | None = None
         self._debounce_generation: int = 0
+
+        # Control socket of the running engine, None if it has none.
+        self._control: EngineControl | None = None
+        self._control_support: tuple[str, float, bool] | None = None
+        self._launch_count = 0
+        self._shown_options: dict[str, tuple[str, str, dict[str, str]]] = {}
+        self._retire_thread: threading.Thread | None = None
         self._pending_assignments: list[WallpaperAssignment] | None = None
 
     # ------------------------------------------------------------------
@@ -313,6 +344,9 @@ class BackendRunner:
           wait for the compositor to release the surface, then start the
           new one.  Avoids the frame-buffer bleed-through that KWin causes
           when two lwe processes overlap.
+        * An engine with a control socket changes wallpapers while it
+          runs. When it has to be restarted anyway, the old one stays until
+          the new one draws, whatever the mode is.
         * ``"overlap"`` (default on other compositors): spawn new process
           first, then retire the old one after a short gap so there is no
           rendering hole between the two wallpapers.
@@ -368,6 +402,10 @@ class BackendRunner:
 
             if self._process and self._process.poll() is None:
                 old_process = self._process
+                if self._switch_live(assignments):
+                    return
+                if self._engine_has_control():
+                    mode = "handover"
             self._assignments = list(assignments)
             self._stop_event.clear()
 
@@ -385,6 +423,9 @@ class BackendRunner:
                 # death (its check: ``self._process is not process``).
                 self._intentional_stop = True
                 self._process = None
+            elif mode == "handover":
+                self._replace_process()
+                return
             else:
                 # Overlap: spawn new lwe first while old is still running.
                 self._intentional_stop = False
@@ -444,6 +485,145 @@ class BackendRunner:
                 "Overlap transition: retired old lwe (pid=%d)", old_process.pid
             )
 
+    # ------------------------------------------------------------------
+    # Changing wallpapers without a gap (called with _lock held)
+    # ------------------------------------------------------------------
+
+    def _engine_has_control(self) -> bool:
+        """Whether this engine knows ``--control-socket``.
+
+        Other engines exit on an option they don't know, so ask first.
+        """
+        try:
+            key = (str(self._binary), self._binary.stat().st_mtime)
+        except OSError:
+            return False
+        if self._control_support is None or self._control_support[:2] != key:
+            try:
+                result = subprocess.run(
+                    [str(self._binary), "--help"],
+                    stdin=subprocess.DEVNULL, capture_output=True, timeout=5,
+                )
+                supported = b"--control-socket" in result.stdout + result.stderr
+            except (OSError, subprocess.TimeoutExpired):
+                supported = False
+            self._control_support = (*key, supported)
+            logger.info("Engine control socket: %s", "yes" if supported else "not supported")
+        return self._control_support[2]
+
+    def _switch_live(self, assignments: list[WallpaperAssignment]) -> bool:
+        """Show *assignments* on the running engine.
+
+        Returns:
+            False if the engine has to be restarted for this.
+        """
+        if self._control is None or self._screen_span:
+            return False
+
+        try:
+            shown = self._control.request("status")["screens"]
+            if {a.monitor for a in assignments} != set(shown):
+                return False
+
+            previous = {a.monitor: a for a in self._assignments}
+            current: list[WallpaperAssignment] = []
+
+            for assignment in assignments:
+                old = previous.get(assignment.monitor)
+                wanted = self._wallpaper_options(assignment)
+                if old and self._shown_options.get(assignment.monitor) == wanted:
+                    current.append(assignment)
+                    continue
+
+                scaling, properties = wanted[1:]
+                answer = self._control.request(
+                    "set-wallpaper",
+                    timeout=_LOAD_TIMEOUT,
+                    screen=assignment.monitor,
+                    path=assignment.wallpaper,
+                    scaling=scaling,
+                    properties=properties,
+                )
+                if answer.get("ok"):
+                    logger.info("Now showing %s on %s", assignment.wallpaper, assignment.monitor)
+                    self._shown_options[assignment.monitor] = wanted
+                    current.append(assignment)
+                elif answer.get("code") == "load-failed" and old:
+                    # A restart would fail too, and show nothing at all.
+                    logger.error(
+                        "Keeping the previous wallpaper on %s, %s can't be loaded: %s",
+                        assignment.monitor, assignment.wallpaper, answer.get("error"),
+                    )
+                    current.append(old)
+                else:
+                    logger.info("Restarting the engine: %s", answer.get("error"))
+                    return False
+        except (OSError, KeyError, TypeError) as exc:
+            logger.warning("Control socket failed, restarting the engine: %s", exc)
+            return False
+
+        self._assignments = current
+        return True
+
+    def _replace_process(self) -> None:
+        """Start a new engine, and stop the old one once the new one draws."""
+        old_process, old_control = self._process, self._control
+        old_readers = (self._stdout_thread, self._stderr_thread)
+        self._intentional_stop = False
+        self._stop_event.clear()
+        self._start_process(exclude_pid=old_process.pid if old_process else None)
+        new_process, new_control = self._process, self._control
+
+        if old_process is None:
+            return
+
+        def _retire() -> None:
+            if new_control is not None and new_process is not None:
+                new_control.wait_ready(_READY_TIMEOUT, lambda: new_process.poll() is not None)
+            _kill_process(old_process)
+            if old_control is not None:
+                old_control.close()
+            for reader in old_readers:
+                if reader and reader.is_alive():
+                    reader.join(timeout=1.0)
+            logger.info("Retired the previous engine (pid=%d)", old_process.pid)
+
+        self._retire_thread = threading.Thread(target=_retire, name="lwe-retire", daemon=True)
+        self._retire_thread.start()
+
+    def _announce_when_ready(
+        self, process: "subprocess.Popen[bytes]", control: EngineControl | None
+    ) -> None:
+        if control is not None:
+            control.wait_ready(_READY_TIMEOUT, lambda: process.poll() is not None)
+        else:
+            time.sleep(1.0)
+        if self._process is process and process.poll() is None:
+            self._announce(True)
+
+    def _announce(self, running: bool) -> None:
+        if self._on_running_changed:
+            try:
+                self._on_running_changed(running)
+            except Exception:
+                logger.exception("on_running_changed callback raised")
+
+    def send_pointer(self, monitor: str, x: float, y: float, left: bool, right: bool) -> None:
+        """Pass the pointer on to the wallpaper. *x* and *y* go from 0 to 1."""
+        control = self._control
+        if control is not None:
+            control.pointer(monitor, x, y, left, right)
+
+    def supports_control(self) -> bool:
+        """Whether the installed engine can be controlled while it's running."""
+        with self._lock:
+            return self._engine_has_control()
+
+    @property
+    def switches_live(self) -> bool:
+        """Whether changing the wallpaper leaves no gap on screen."""
+        return self._control is not None
+
     def _cancel_pending_debounce(self) -> None:
         """Invalidate and cancel any pending debounced start().
 
@@ -470,6 +650,8 @@ class BackendRunner:
 
         if self._monitor_thread and self._monitor_thread.is_alive():
             self._monitor_thread.join(timeout=5.0)
+        if self._retire_thread and self._retire_thread.is_alive():
+            self._retire_thread.join(timeout=_SIGTERM_TIMEOUT + 2.0)
 
     def set_extra_props(self, props: dict[str, str]) -> None:
         """Update dynamic --set-property overrides and restart lwe if running."""
@@ -481,6 +663,9 @@ class BackendRunner:
         """Restart lwe with the current assignments."""
         self._cancel_pending_debounce()
         with self._lock:
+            if self._process and self._process.poll() is None and self._engine_has_control():
+                self._replace_process()
+                return
             self._intentional_stop = True
             self._stop_process()
             self._stop_event.clear()
@@ -614,6 +799,9 @@ class BackendRunner:
 
         cmd += ["--properties-file", str(_PROPERTIES_FILE)]
 
+        if self._control is not None:
+            cmd += ["--control-socket", str(self._control.path)]
+
         if self._assets:
             cmd += ["--assets-dir", str(self._assets)]
 
@@ -655,11 +843,6 @@ class BackendRunner:
         if self._render_debug:
             cmd += ["--render-debug", self._render_debug_type]
 
-        if self._video_hwaccel == "disabled":
-            cmd += ["--set-property", "hwdec=no"]
-        elif self._video_hwaccel in ("vaapi", "nvdec"):
-            cmd += ["--set-property", f"hwdec={self._video_hwaccel}"]
-
         # Pre-load per-wallpaper overrides — used for both scaling and --set-property.
         _ovr_cache: dict[str, dict[str, str]] = {
             a.wallpaper: load_overrides(a.wallpaper) for a in assignments
@@ -681,44 +864,72 @@ class BackendRunner:
             cmd += ["--bg", _a0.wallpaper]
         else:
             for assignment in assignments:
-                _per_scaling = _ovr_cache[assignment.wallpaper].get("scaling")
-                _eff_scaling = (
-                    _per_scaling if _per_scaling and _per_scaling != "default"
-                    else assignment.scaling
-                )
+                _, _eff_scaling, _ = self._wallpaper_options(assignment)
                 cmd += ["--screen-root", assignment.monitor]
                 if _eff_scaling and _eff_scaling != "default":
                     cmd += ["--scaling", _eff_scaling]
                 cmd += ["--bg", assignment.wallpaper]
 
         for assignment in assignments:
-            overrides = _ovr_cache[assignment.wallpaper]
-            for key, value in real_property_overrides(overrides).items():
+            for key, value in self._wallpaper_options(assignment)[2].items():
                 cmd += ["--set-property", f"{key}={value}"]
-            try:
-                speed = float(overrides.get("speed", "1.0"))
-            except (ValueError, TypeError):
-                speed = 1.0
-            if speed != 1.0:
-                _proj = Path(assignment.wallpaper) / "project.json"
-                if _proj.exists():
-                    _wp_keys = {p.key.lower() for p in parse_properties(str(_proj))}
-                    if "rate" in _wp_keys or "playbackrate" in _wp_keys:
-                        cmd += ["--set-property", f"rate={speed}"]
-            loop_mode = overrides.get("loop_mode", "default")
-            if loop_mode == "no_loop":
-                cmd += ["--set-property", "noloop=1"]
-            elif loop_mode == "ping_pong":
-                cmd += ["--set-property", "pingpong=1"]
-
-        for key, value in self._extra_props.items():
-            cmd += ["--set-property", f"{key}={value}"]
 
         return cmd
 
+    def _wallpaper_options(
+        self, assignment: WallpaperAssignment
+    ) -> tuple[str, str, dict[str, str]]:
+        """Return the wallpaper, scaling and properties for one monitor."""
+        overrides = load_overrides(assignment.wallpaper)
+
+        scaling = overrides.get("scaling")
+        if not scaling or scaling == "default":
+            scaling = assignment.scaling or "default"
+
+        properties: dict[str, str] = {}
+        if self._video_hwaccel == "disabled":
+            properties["hwdec"] = "no"
+        elif self._video_hwaccel in ("vaapi", "nvdec"):
+            properties["hwdec"] = self._video_hwaccel
+
+        properties.update(
+            {key: str(value) for key, value in real_property_overrides(overrides).items()}
+        )
+
+        try:
+            speed = float(overrides.get("speed", "1.0"))
+        except (ValueError, TypeError):
+            speed = 1.0
+        if speed != 1.0:
+            project = Path(assignment.wallpaper) / "project.json"
+            if project.exists():
+                keys = {p.key.lower() for p in parse_properties(str(project))}
+                if "rate" in keys or "playbackrate" in keys:
+                    properties["rate"] = str(speed)
+
+        loop_mode = overrides.get("loop_mode", "default")
+        if loop_mode == "no_loop":
+            properties["noloop"] = "1"
+        elif loop_mode == "ping_pong":
+            properties["pingpong"] = "1"
+
+        properties.update({key: str(value) for key, value in self._extra_props.items()})
+        return assignment.wallpaper, scaling, properties
+
     def _start_process(self, exclude_pid: int | None = None) -> None:
         """Spawn the lwe subprocess in its own process group."""
+        self._control = None
+        if self._engine_has_control():
+            # A new path every time: during a handover both engines are running.
+            self._launch_count += 1
+            RUNTIME_DIR.mkdir(mode=0o700, parents=True, exist_ok=True)
+            self._control = EngineControl(
+                RUNTIME_DIR / f"engine-{os.getpid()}-{self._launch_count}.sock"
+            )
         cmd = self._build_command(self._assignments)
+        self._shown_options = {
+            a.monitor: self._wallpaper_options(a) for a in self._assignments
+        }
         logger.info("Starting lwe: %s", " ".join(cmd))
 
         # Explicitly forward display-server variables into the child env.
@@ -775,7 +986,7 @@ class BackendRunner:
                     continue
                 if not _is_mural_lwe_process(cmdline):
                     continue  # not ours — e.g. a different lwe install/tool
-                if exclude_pid is not None and proc.pid == exclude_pid:
+                if exclude_pid is not None and _in_group(proc.pid, exclude_pid):
                     continue  # keep old process alive during overlap transition
                 logger.warning("Pre-spawn guard: killing lwe (pid=%d)", proc.pid)
                 try:
@@ -839,6 +1050,21 @@ class BackendRunner:
         )
         self._monitor_thread.start()
 
+        if self._on_running_changed:
+            threading.Thread(
+                target=self._announce_when_ready,
+                args=(self._process, self._control),
+                name="lwe-ready",
+                daemon=True,
+            ).start()
+
+    def _forget_control(self) -> None:
+        """The engine is gone: drop its socket and tell whoever listens."""
+        if self._control is not None:
+            self._control.close()
+            self._control = None
+        self._announce(False)
+
     def _join_pipe_readers(self) -> None:
         """Join the stdout/stderr reader threads with a short timeout.
 
@@ -856,6 +1082,7 @@ class BackendRunner:
             return
         if self._process.poll() is not None:
             self._process = None
+            self._forget_control()
             _remove_pid_file()
             self._join_pipe_readers()
             return
@@ -881,6 +1108,7 @@ class BackendRunner:
             self._process.wait()
 
         self._process = None
+        self._forget_control()
         _remove_pid_file()
         self._join_pipe_readers()
 
@@ -915,6 +1143,7 @@ class BackendRunner:
             return
 
         logger.warning("lwe exited unexpectedly (returncode=%d)", returncode)
+        self._forget_control()
 
         if self._on_unexpected_exit:
             try:
