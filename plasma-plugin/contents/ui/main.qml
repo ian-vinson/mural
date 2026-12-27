@@ -19,148 +19,158 @@
  */
 
 /*
- * Mural Plasma Wallpaper Plugin — QML entry point
+ * A window into the engine.
  *
- * Design philosophy (see DEVGUIDE — STEP 2.2):
- *   This plugin is a *thin shim*.  It tells KDE "Mural owns this wallpaper
- *   slot" and provides a fallback black background.  All actual rendering
- *   is done by linux-wallpaperengine, managed as a subprocess by the Mural
- *   Core Service.  The plugin's only runtime job is:
+ * The engine draws the wallpaper on its own surface. Plasma's desktop is
+ * opaque and in the same layer, so one always hides the other: either the
+ * icons are missing or the wallpaper is. This plugin makes the desktop
+ * transparent, and Mural keeps it in front of the engine
+ * (mural/adapters/plasma_desktop.py), so icons, widgets and the context menu
+ * work with the wallpaper behind them.
  *
- *     1. Signal KDE that Mural is the active wallpaper type.
- *     2. Provide a solid fallback background so the desktop is never naked.
- *     3. Query the Core Service for status information (optional overlay).
- *     4. Surface configuration into System Settings via wallpaper.configuration.
- *
- *   Reference: https://github.com/catsout/wallpaper-engine-kde-plugin
+ * Plasma then gets the mouse instead of the engine, so it's passed on to the
+ * Core Service. While no engine is running, the previous picture is shown.
  */
 
 import QtQuick
-import QtQuick.Controls
+import QtQuick.Window
 import org.kde.plasma.plasmoid
-import org.kde.plasma.core as PlasmaCore
+import org.kde.plasma.workspace.dbus as DBus
 
 WallpaperItem {
     id: root
 
-    // -----------------------------------------------------------------------
-    // Fallback background
-    //
-    // linux-wallpaperengine renders directly into the compositor layer below
-    // the desktop shell.  If lwe is not running (service stopped, binary
-    // missing) this Rectangle provides a solid black background so the
-    // desktop is never transparent or corrupted.
-    // -----------------------------------------------------------------------
-    Rectangle {
-        id: fallbackBackground
-        anchors.fill: parent
-        color: "black"
-        visible: !statusLoader.serviceRunning
+    // Plasma's own window type, which QML's Window type doesn't accept
+    readonly property var desktopWindow: Window.window
+    readonly property bool engineRunning: engine.registered
+    readonly property string fallbackImage: configuration.FallbackImage ?? ""
+
+    // The Core Service owns this name exactly while the engine is drawing.
+    DBus.DBusServiceWatcher {
+        id: engine
+        busType: DBus.BusType.Session
+        watchedService: "com.mural.Engine"
     }
 
-    // -----------------------------------------------------------------------
-    // Status overlay (shown when Core Service is not running)
-    // -----------------------------------------------------------------------
-    Column {
-        anchors.centerIn: parent
-        spacing: 8
-        visible: !statusLoader.serviceRunning && statusLoader.checked
+    // ---------------------------------------------------------------------
+    // Transparent desktop
+    // ---------------------------------------------------------------------
 
-        Text {
-            anchors.horizontalCenter: parent.horizontalCenter
-            text: "Mural"
-            color: "#ffffff"
-            font.pixelSize: 24
-            font.bold: true
+    onDesktopWindowChanged: makeTransparent()
+    Component.onCompleted: makeTransparent()
+
+    function makeTransparent(): void {
+        const window = desktopWindow;
+        if (!window || window.color.a === 0) {
+            return;
         }
-
-        Text {
-            anchors.horizontalCenter: parent.horizontalCenter
-            text: "Core Service is not running"
-            color: "#aaaaaa"
-            font.pixelSize: 13
+        const alreadyShown = window.visible;
+        window.color = "transparent";
+        if (alreadyShown) {
+            // Whether a window can be transparent is decided when it's
+            // created, so this one has to be created again.
+            reopen.start();
         }
-
-        Text {
-            anchors.horizontalCenter: parent.horizontalCenter
-            text: "Start it with: systemctl --user start mural-core"
-            color: "#888888"
-            font.pixelSize: 11
-        }
-    }
-
-    // -----------------------------------------------------------------------
-    // D-Bus status probe
-    //
-    // Polls the Core Service every 5 seconds to check whether lwe is
-    // running.  Uses a lightweight QtDBus call rather than importing
-    // a full dasbus dependency into QML.
-    // -----------------------------------------------------------------------
-    QtObject {
-        id: statusLoader
-
-        property bool serviceRunning: false
-        property bool checked: false
-
-        Component.onCompleted: pollTimer.start()
     }
 
     Timer {
-        id: pollTimer
-        interval: 5000
-        repeat: true
-        triggeredOnStart: true
-
+        id: reopen
+        interval: 0
         onTriggered: {
-            // DBusInterface is available in KDE Plasma QML environments.
-            // We call GetStatus() and check the "running" field.
-            muralDbus.call("GetStatus")
+            root.desktopWindow.close();
+            root.desktopWindow.show();
         }
     }
 
-    // Lightweight D-Bus interface declaration — no extra QML imports needed.
-    PlasmaCore.DataSource {
-        id: muralDbus
-        engine: "executable"
+    // ---------------------------------------------------------------------
+    // What to show without an engine
+    // ---------------------------------------------------------------------
 
-        // Fallback: if PlasmaCore.DataSource cannot drive D-Bus, the
-        // fallback background remains visible and no error is thrown.
-        // Full D-Bus integration is handled by the Core Service; the
-        // plugin merely provides the desktop slot registration.
+    Rectangle {
+        anchors.fill: parent
+        color: "black"
+        visible: !root.engineRunning
+
+        Loader {
+            id: fallback
+            anchors.fill: parent
+            active: !root.engineRunning
+            Component.onCompleted: setSource("Fallback.qml", { image: Qt.binding(() => root.fallbackImage) })
+        }
     }
 
-    // -----------------------------------------------------------------------
-    // Wallpaper configuration (surfaced in System Settings)
+    // ---------------------------------------------------------------------
+    // Mouse
     //
-    // wallpaper.configuration keys are editable in:
-    //   System Settings → Appearance → Wallpaper → Mural → Configure…
-    //
-    // These values are read by the Mural GUI and Core Service.
-    // -----------------------------------------------------------------------
-    Connections {
-        target: wallpaper.configuration
+    // Handlers in front of everything see the mouse first. They only watch:
+    // neither of them takes the event away from icons, widgets or the menu.
+    // ---------------------------------------------------------------------
 
-        function onValueChanged(key, value) {
-            if (key === "MuralEnabled") {
-                // Toggling the wallpaper on/off from System Settings is
-                // forwarded to the Core Service via the Mural GUI or a
-                // direct D-Bus call.  The plugin itself has no subprocess
-                // control — that lives entirely in mural-core.
-                console.log("[mural] configuration changed:", key, "=", value)
+    Item {
+        parent: root.desktopWindow?.contentItem ?? root
+        anchors.fill: parent
+        z: 1000000
+
+        HoverHandler {
+            id: hover
+            enabled: root.engineRunning
+            onPointChanged: pointerTimer.request()
+        }
+
+        PointHandler {
+            id: press
+            enabled: root.engineRunning
+            acceptedButtons: Qt.LeftButton | Qt.RightButton
+            onActiveChanged: pointerTimer.send()
+        }
+    }
+
+    Timer {
+        id: pointerTimer
+
+        property bool pending: false
+
+        // More often than the engine draws would be wasted.
+        interval: 33
+
+        function request(): void {
+            if (running) {
+                pending = true;
+            } else {
+                send();
             }
         }
-    }
 
-    // -----------------------------------------------------------------------
-    // Lifecycle hooks
-    // -----------------------------------------------------------------------
+        function send(): void {
+            pending = false;
+            if (!root.engineRunning || root.width <= 0 || root.height <= 0) {
+                return;
+            }
+            const position = press.active ? press.point.position : hover.point.position;
+            const buttons = press.active ? press.point.pressedButtons : Qt.NoButton;
+            DBus.SessionBus.asyncCall({
+                service: "com.mural.Core",
+                path: "/com/mural/Core",
+                iface: "com.mural.Core",
+                member: "MovePointer",
+                arguments: [
+                    // Not Screen.name, which can be another monitor's here
+                    new DBus.int32(root.desktopWindow.x),
+                    new DBus.int32(root.desktopWindow.y),
+                    new DBus.double(position.x / root.width),
+                    new DBus.double(position.y / root.height),
+                    new DBus.bool((buttons & Qt.LeftButton) !== 0),
+                    new DBus.bool((buttons & Qt.RightButton) !== 0)
+                ],
+                signature: "(iiddbb)"
+            });
+            restart();
+        }
 
-    Component.onCompleted: {
-        console.log("[mural] Plasma wallpaper plugin loaded — screen:", Screen.name)
-    }
-
-    Component.onDestruction: {
-        pollTimer.stop()
-        console.log("[mural] Plasma wallpaper plugin unloaded")
+        onTriggered: {
+            if (pending) {
+                send();
+            }
+        }
     }
 }

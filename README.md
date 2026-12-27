@@ -54,6 +54,8 @@ WALLPAPER PLAYBACK
 - Process priority: Normal / Below normal / Idle (nice values)
 - Transition mode: Auto (detects KDE/non-KDE) / Sequential / Overlap
 - Fade overlay transition: configurable duration, fires at peak black
+- Changes wallpapers without a gap when the engine has a control socket (no fade needed)
+- KDE Plasma on Wayland: icons, widgets and the right-click menu stay usable in front of the wallpaper
 - XDG_SESSION_TYPE auto-inference for Wayland/X11
 
 LIBRARY

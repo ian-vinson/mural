@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<kcfg xmlns="http://www.kde.org/standards/kcfg/1.0"
+      xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+      xsi:schemaLocation="http://www.kde.org/standards/kcfg/1.0
+      http://www.kde.org/standards/kcfg/1.0/kcfg.xsd" >
+  <kcfgfile name=""/>
+
+  <!-- Both are written by mural/adapters/plasma_desktop.py -->
+  <group name="General">
+    <entry name="PreviousPlugin" type="String">
+      <label>Wallpaper plugin used before Mural, restored when Mural lets go of the desktop</label>
+      <default>org.kde.image</default>
+    </entry>
+    <entry name="FallbackImage" type="String">
+      <label>Picture shown while no animated wallpaper is running</label>
+      <default></default>
+    </entry>
+  </group>
+</kcfg>

@@ -50,10 +50,11 @@ from gi.repository import GLib  # noqa: E402
 from dasbus.connection import SessionMessageBus
 from dasbus.error import DBusError
 from dasbus.server.interface import dbus_interface
-from dasbus.typing import Str, Bool, List, Dict, Variant
+from dasbus.typing import Str, Bool, Double, Int, List, Dict, Variant
 
+from mural.adapters.plasma_desktop import PlasmaDesktop
 from mural.backend.discovery import discover, DiscoveryResult
-from mural.backend.runner import BackendRunner, WallpaperAssignment
+from mural.backend.runner import RUNTIME_DIR, BackendRunner, WallpaperAssignment
 from mural.config import config as _cfg, DOWNLOAD_DIR
 from mural.core.playlist import Playlist, PlaylistStore
 from mural.core.monitor_manager import MonitorManager
@@ -89,6 +90,14 @@ class IMuralCore:
         isn't running, path isn't currently assigned, or the push failed
         for any reason — callers should fall back to SetWallpaper (full
         restart) in that case."""
+        ...
+
+    def MovePointer(
+        self, monitor_x: Int, monitor_y: Int, x: Double, y: Double, left: Bool, right: Bool
+    ) -> None:
+        """Pass the mouse on to the wallpaper, for desktops that receive it
+        instead of the engine. *monitor_x* and *monitor_y* are the monitor's top
+        left corner; *x* and *y* go from 0 to 1 within it."""
         ...
 
     def GetCurrentWallpaper(self, monitor: Str) -> Str:
@@ -302,6 +311,9 @@ class MuralCoreService(IMuralCore):
         self._current_media_json: str = ""
         self._last_media_key: str = ""
 
+        # Wallpaper behind the desktop icons, on Plasma Wayland only
+        self._plasma_desktop: PlasmaDesktop | None = None
+
         # D-Bus signal subscriptions (ScreenSaver + ActivityManager + sleep)
         self._gio_conn = None
         self._system_conn = None
@@ -336,6 +348,7 @@ class MuralCoreService(IMuralCore):
                 transition_mode=str(_cfg.get("transition_mode", "auto")),
                 process_priority=str(_cfg.get("process_priority", "normal")),
                 video_hwaccel=str(_cfg.get("video_hwaccel", "auto")),
+                on_running_changed=self._on_engine_running_changed,
             )
 
     # ------------------------------------------------------------------
@@ -355,6 +368,7 @@ class MuralCoreService(IMuralCore):
         self._check_battery_pause(initial=True)
         self._check_app_rule_pause(initial=True)
 
+        self._start_plasma_desktop()
         self._apply_all()
         self._update_tick_timer()
 
@@ -386,6 +400,8 @@ class MuralCoreService(IMuralCore):
             # is a cheap no-op when nothing is running.
             logger.info("Stopping lwe subprocess")
             self._runner.stop()
+        if self._plasma_desktop:
+            self._plasma_desktop.stop()
 
     # ------------------------------------------------------------------
     # Core D-Bus methods
@@ -421,6 +437,15 @@ class MuralCoreService(IMuralCore):
         if not self._runner:
             return False
         return self._runner.push_live_properties(path)
+
+    def MovePointer(  # type: ignore[override]
+        self, monitor_x: int, monitor_y: int, x: float, y: float, left: bool, right: bool
+    ) -> None:
+        if not self._runner:
+            return
+        for monitor in self._monitor_manager.monitors:
+            if (monitor.x, monitor.y) == (monitor_x, monitor_y):
+                self._runner.send_pointer(monitor.name, x, y, left, right)
 
     def GetCurrentWallpaper(self, monitor: str) -> str:  # type: ignore[override]
         assignment = self._monitor_manager.get_assignment(monitor)
@@ -564,6 +589,7 @@ class MuralCoreService(IMuralCore):
                 video_hwaccel=str(_cfg.get("video_hwaccel", "auto")),
             )
         self._update_tick_timer()
+        self._manage_plasma_desktops()
         # Re-evaluate pause conditions and schedule with updated config.
         self._check_battery_pause()
         self._check_app_rule_pause()
@@ -720,6 +746,7 @@ class MuralCoreService(IMuralCore):
 
         active = self._monitor_manager.active_assignments()
         if not active:
+        self._manage_plasma_desktops()
             logger.info("No active wallpaper assignments — lwe not started")
             return True
 
@@ -735,6 +762,48 @@ class MuralCoreService(IMuralCore):
             return False
 
     def _on_lwe_exit(self, returncode: int) -> None:
+    def _start_plasma_desktop(self) -> None:
+        if self._detection.desktop != "plasma" or self._detection.session != "wayland":
+            return
+        try:
+            from gi.repository import Gio  # noqa: PLC0415
+            self._plasma_desktop = PlasmaDesktop(
+                Gio.bus_get_sync(Gio.BusType.SESSION, None), RUNTIME_DIR
+            )
+            self._manage_plasma_desktops()
+            self._plasma_desktop.start()
+        except Exception as exc:
+            logger.warning("Plasma desktop integration unavailable: %s", exc)
+
+    def _manage_plasma_desktops(self) -> None:
+        """Show the wallpaper behind the icons on every monitor that has one."""
+        if not self._plasma_desktop:
+            return
+        names: set[str] = set()
+        # Only the control socket brings the mouse to the wallpaper, so other
+        # engines stay in front of the desktop, where they get it themselves.
+        if (
+            self._runner
+            and bool(_cfg.get("plasma_desktop_integration", True))
+            and self._runner.supports_control()
+        ):
+            names = {a.monitor_name for a in self._monitor_manager.active_assignments()}
+        self._plasma_desktop.manage(
+            (m.x, m.y) for m in self._monitor_manager.monitors if m.name in names
+        )
+
+    def _on_engine_running_changed(self, running: bool) -> None:
+        """Called from the runner's threads."""
+        def _update() -> bool:
+            # Things may have changed again before the main loop got here.
+            if self._plasma_desktop:
+                self._plasma_desktop.set_engine_running(
+                    running and bool(self._runner and self._runner.is_running())
+                )
+            return False
+
+        GLib.idle_add(_update)
+
         logger.warning("lwe exited unexpectedly (returncode=%d); auto-restart handled by runner",
                        returncode)
 

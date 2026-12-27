@@ -48,6 +48,8 @@ _DEFAULTS: dict[str, Any] = {
     "playlist_interval_minutes": 0,
     # Autostart
     "autostart": True,
+    # Plasma: show the wallpaper behind the desktop icons
+    "plasma_desktop_integration": True,
     # Library
     "extra_library_dirs": [],
     # Platform

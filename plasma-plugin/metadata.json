@@ -2,9 +2,9 @@
   "KPlugin": {
     "Id": "com.mural.wallpaper",
     "Name": "Mural",
-    "Description": "Animated wallpapers via Mural — video, scene, and web-based",
+    "Description": "Shows the wallpaper Mural is running behind your icons and widgets",
     "Icon": "video-display",
-    "Version": "0.1.0",
+    "Version": "0.2.0",
     "Website": "https://github.com/ian-vinson/mural",
     "BugReportUrl": "https://github.com/ian-vinson/mural/issues",
     "License": "GPL-3.0-or-later",
@@ -17,6 +17,5 @@
     "Category": "Wallpaper"
   },
   "X-Plasma-API-Minimum-Version": "6.0",
-  "X-KDE-ServiceTypes": ["Plasma/Wallpaper"],
-  "X-KDE-PluginInfo-Name": "com.mural.wallpaper"
+  "KPackageStructure": "Plasma/Wallpaper"
 }
