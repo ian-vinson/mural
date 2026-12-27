@@ -1186,7 +1186,8 @@ class BackendRunner:
             # Interruptible sleep: stop()/start() sets _stop_event to wake us early.
             self._stop_event.wait(timeout=backoff)
             with self._lock:
-                if not self._stop_event.is_set():
+                # Someone else may have started an engine in the meantime.
+                if not self._stop_event.is_set() and self._process is process:
                     self._start_process()
         else:
             logger.error(
