@@ -15,7 +15,6 @@ Add to your Waybar config:
 """
 
 import json
-import sys
 from pathlib import Path
 
 PALETTE_FILE = Path("~/.cache/mural/current_palette.json").expanduser()

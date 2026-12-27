@@ -19,7 +19,6 @@ import json
 import logging
 import shutil
 from pathlib import Path
-from typing import Any
 
 from mural.platform.models import PlatformWallpaper
 

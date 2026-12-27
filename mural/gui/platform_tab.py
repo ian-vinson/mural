@@ -32,8 +32,6 @@ thread via Qt signals.
 
 from __future__ import annotations
 
-import shutil
-import tempfile
 from pathlib import Path
 from typing import Any, ClassVar
 
@@ -41,7 +39,6 @@ import requests
 from PySide6.QtCore import (
     QByteArray,
     QRunnable,
-    QSize,
     Qt,
     QThread,
     QThreadPool,
@@ -58,7 +55,6 @@ from PySide6.QtWidgets import (
     QProgressBar,
     QPushButton,
     QScrollArea,
-    QSizePolicy,
     QStackedWidget,
     QVBoxLayout,
     QWidget,

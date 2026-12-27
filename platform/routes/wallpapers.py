@@ -17,7 +17,7 @@ from sqlalchemy import select, func
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from platform.db import get_session
-from platform.models import Wallpaper, Tag
+from platform.models import Wallpaper
 from platform.storage import get_storage
 
 router = APIRouter()

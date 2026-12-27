@@ -7,10 +7,8 @@
 
 import json
 import uuid
-from pathlib import Path
 from unittest.mock import MagicMock, patch
 
-import pytest
 
 from mural.platform.cache import DownloadCache, _sanitise_name
 from mural.platform.models import PlatformPage, PlatformWallpaper

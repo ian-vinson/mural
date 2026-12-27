@@ -11,7 +11,6 @@ from mural.detection import (
     DetectionResult,
     _detect_desktop,
     _detect_session,
-    _read_env,
     detect,
 )
 
