@@ -24,6 +24,8 @@ import os
 from pathlib import Path
 from typing import Any, Callable, Iterable
 
+from mural.adapters.kwin import KWinScript, call
+
 logger = logging.getLogger(__name__)
 
 PLUGIN_ID = "com.mural.wallpaper"
@@ -31,9 +33,6 @@ _MIN_PLUGIN_VERSION = (0, 2)
 
 # Owned while the engine is drawing. The plugin watches it.
 ENGINE_BUS_NAME = "com.mural.Engine"
-
-_KWIN_SCRIPT_NAME = "mural-desktop-order"
-_TIMEOUT_MS = 5000
 
 _KWIN_SCRIPT = """
 function isEngine(w) {
@@ -123,7 +122,7 @@ class PlasmaDesktop:
 
     def __init__(self, connection: Any, script_dir: Path) -> None:
         self._bus = connection
-        self._script_file = script_dir / f"{_KWIN_SCRIPT_NAME}.js"
+        self._script = KWinScript(connection, script_dir, "mural-desktop-order")
         self._corners: list[tuple[int, int]] | None = None
         self._watches: list[int] = []
         self._owns_engine_name = False
@@ -150,7 +149,7 @@ class PlasmaDesktop:
             Gio.bus_unwatch_name(watch)
         self._watches.clear()
         self.set_engine_running(False)
-        self._unload_kwin_script()
+        self._script.unload()
 
     def manage(self, corners: Iterable[tuple[int, int]]) -> None:
         """Take over the monitors at *corners* and give back all others."""
@@ -198,46 +197,14 @@ class PlasmaDesktop:
 
     def _load_kwin_script(self) -> None:
         if self._corners and plugin_installed():
-            if self._run_kwin_script(_KWIN_SCRIPT):
+            if self._script.run(_KWIN_SCRIPT):
                 self._desktop_in_front = True
                 logger.info("[plasma] Keeping the desktop in front of the wallpaper")
         elif self._desktop_in_front:
             # Without the transparent plugin the desktop would hide the wallpaper.
             # Stays loaded, because KWin may run it only after this returns.
-            self._run_kwin_script(_KWIN_RELEASE_SCRIPT)
+            self._script.run(_KWIN_RELEASE_SCRIPT)
             self._desktop_in_front = False
 
-    def _run_kwin_script(self, source: str) -> bool:
-        """Run *source* in KWin instead of the script that's loaded now."""
-        try:
-            self._script_file.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
-            self._script_file.write_text(source, encoding="utf-8")
-            self._unload_kwin_script()
-            script_id = self._kwin("loadScript", "(ss)", (str(self._script_file), _KWIN_SCRIPT_NAME))[0]
-            self._call("org.kde.KWin", f"/Scripting/Script{script_id}", "org.kde.kwin.Script", "run")
-            return True
-        except Exception as exc:
-            logger.warning("[plasma] Could not run the KWin script: %s", exc)
-            return False
-
-    def _unload_kwin_script(self) -> None:
-        try:
-            self._kwin("unloadScript", "(s)", (_KWIN_SCRIPT_NAME,))
-        except Exception as exc:
-            logger.debug("[plasma] Could not unload the KWin script: %s", exc)
-
-    def _kwin(self, method: str, signature: str, args: tuple) -> tuple:
-        return self._call("org.kde.KWin", "/Scripting", "org.kde.kwin.Scripting", method, signature, args)
-
-    def _call(
-        self, name: str, path: str, interface: str, method: str,
-        signature: str = "", args: tuple = (),
-    ) -> tuple:
-        from gi.repository import Gio, GLib  # noqa: PLC0415
-
-        reply = self._bus.call_sync(
-            name, path, interface, method,
-            GLib.Variant(signature, args) if signature else None,
-            None, Gio.DBusCallFlags.NO_AUTO_START, _TIMEOUT_MS, None,
-        )
-        return reply.unpack()
+    def _call(self, *request: Any) -> tuple:
+        return call(self._bus, *request)

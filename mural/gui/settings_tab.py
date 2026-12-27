@@ -865,9 +865,9 @@ class SettingsTab(QWidget):
         fs_opts.setContentsMargins(16, 0, 0, 0)
         fs_opts.setSpacing(4)
 
-        self._fs_all_radio = QRadioButton("Pause all monitors")
+        self._fs_all_radio = QRadioButton("For every fullscreen app")
         self._fs_active_radio = QRadioButton(
-            "Pause only the monitor with the fullscreen app"
+            "Only while the fullscreen app is the one in use"
         )
         self._fs_all_radio.setChecked(True)
         self._fs_btn_group = QButtonGroup(self)
@@ -876,12 +876,12 @@ class SettingsTab(QWidget):
         fs_opts.addWidget(self._fs_all_radio)
         fs_opts.addWidget(self._fs_active_radio)
 
-        fs_opts.addWidget(QLabel("Ignore fullscreen for these Steam App IDs (one per line):"))
+        fs_opts.addWidget(QLabel("Except for these apps (one per line):"))
         self._fs_ignore_edit = QPlainTextEdit()
-        self._fs_ignore_edit.setPlaceholderText("e.g.\n570\n730")
+        self._fs_ignore_edit.setPlaceholderText("e.g.\n570\nmpv")
         self._fs_ignore_edit.setFixedHeight(58)
         fs_opts.addWidget(self._fs_ignore_edit)
-        hint = QLabel("Enter Steam App IDs, e.g. 570 for Dota 2")
+        hint = QLabel("The app's name, or its Steam App ID, e.g. 570 for Dota 2")
         hint.setStyleSheet("font-size: 11px; color: #888;")
         fs_opts.addWidget(hint)
 
@@ -912,8 +912,7 @@ class SettingsTab(QWidget):
         form.addRow("Other app maximized:", self._on_app_maximized_combo)
 
         app_behavior_note = QLabel(
-            "Focus/maximize detection uses xdotool (X11) or KWin D-Bus (Wayland). "
-            "Detection is best-effort and may not work on all compositors."
+            "Works on KDE Plasma, and on X11 with xdotool installed."
         )
         app_behavior_note.setWordWrap(True)
         app_behavior_note.setStyleSheet("color: #666; font-size: 10px;")

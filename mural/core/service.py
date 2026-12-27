@@ -53,6 +53,7 @@ from dasbus.server.interface import dbus_interface
 from dasbus.typing import Str, Bool, Double, Int, List, Dict, Variant
 
 from mural.adapters.plasma_desktop import PlasmaDesktop
+from mural.adapters.plasma_windows import PlasmaWindows, Windows
 from mural.backend.discovery import discover, DiscoveryResult
 from mural.backend.runner import RUNTIME_DIR, BackendRunner, WallpaperAssignment
 from mural.config import config as _cfg, DOWNLOAD_DIR
@@ -320,6 +321,8 @@ class MuralCoreService(IMuralCore):
 
         # Wallpaper behind the desktop icons, on Plasma Wayland only
         self._plasma_desktop: PlasmaDesktop | None = None
+        self._plasma_windows: PlasmaWindows | None = None
+        self._windows = Windows()
 
         self._monitor_update_id: int | None = None
 
@@ -411,6 +414,8 @@ class MuralCoreService(IMuralCore):
             # is a cheap no-op when nothing is running.
             logger.info("Stopping lwe subprocess")
             self._runner.stop()
+        if self._plasma_windows:
+            self._plasma_windows.stop()
         if self._plasma_desktop:
             self._plasma_desktop.stop()
 
@@ -611,6 +616,7 @@ class MuralCoreService(IMuralCore):
                 process_priority=str(_cfg.get("process_priority", "normal")),
                 video_hwaccel=str(_cfg.get("video_hwaccel", "auto")),
             )
+        self._check_window_state_pause()
         self._manage_plasma_desktops()
         self._update_tick_timer()
         # Re-evaluate pause conditions and schedule with updated config.
@@ -794,11 +800,12 @@ class MuralCoreService(IMuralCore):
             return
         try:
             from gi.repository import Gio  # noqa: PLC0415
-            self._plasma_desktop = PlasmaDesktop(
-                Gio.bus_get_sync(Gio.BusType.SESSION, None), RUNTIME_DIR
-            )
+            bus = Gio.bus_get_sync(Gio.BusType.SESSION, None)
+            self._plasma_desktop = PlasmaDesktop(bus, RUNTIME_DIR)
             self._manage_plasma_desktops()
             self._plasma_desktop.start()
+            self._plasma_windows = PlasmaWindows(bus, RUNTIME_DIR, self._on_windows_changed)
+            self._plasma_windows.start()
         except Exception as exc:
             logger.warning("Plasma desktop integration unavailable: %s", exc)
 
@@ -1212,36 +1219,22 @@ class MuralCoreService(IMuralCore):
                     logger.info("Display wake: resumed lwe")
 
     def _detect_window_state(self) -> tuple[bool, bool]:
-        """Return (is_focused, is_maximized) using best-effort subprocess detection.
+        """Return (is_focused, is_maximized).
 
-        Tries KWin D-Bus (Wayland/KDE), then xdotool (X11). Returns (False, False)
-        when detection tools are unavailable.
+        KWin tells it on Plasma, xdotool on X11. (False, False) when neither
+        is available.
         """
+        if self._plasma_windows:
+            return self._windows.focused, self._windows.maximized
+
         import subprocess as _sp
         is_focused = False
         is_maximized = False
-
-        # KWin D-Bus (works on Wayland + KDE)
         try:
-            r = _sp.run(
-                ["qdbus", "org.kde.KWin", "/KWin", "org.kde.KWin.activeWindow"],
-                capture_output=True, timeout=1,
-            )
-            if r.returncode == 0:
-                win_id = r.stdout.decode().strip()
-                if win_id and win_id != "0":
-                    is_focused = True
+            r = _sp.run(["xdotool", "getactivewindow"], capture_output=True, timeout=1)
+            is_focused = r.returncode == 0 and bool(r.stdout.strip())
         except (FileNotFoundError, _sp.TimeoutExpired):
-            # qdbus unavailable — try xdotool (X11)
-            try:
-                r = _sp.run(
-                    ["xdotool", "getactivewindow"],
-                    capture_output=True, timeout=1,
-                )
-                if r.returncode == 0 and r.stdout.decode().strip():
-                    is_focused = True
-            except (FileNotFoundError, _sp.TimeoutExpired):
-                pass
+            pass
 
         # Maximized: check _NET_WM_STATE via xprop + xdotool
         try:
@@ -1259,52 +1252,47 @@ class MuralCoreService(IMuralCore):
 
         return is_focused, is_maximized
 
-    def _check_window_state_pause(self, initial: bool = False) -> None:
-        """Check focused/maximized window state and update pause reasons."""
+    def _check_window_state_pause(self) -> None:
+        """Pause or go on depending on what windows there are."""
         on_focused = str(_cfg.get("on_app_focused", "keep"))
         on_maximized = str(_cfg.get("on_app_maximized", "keep"))
+        focused = maximized = False
+        if on_focused != "keep" or on_maximized != "keep":
+            try:
+                focused, maximized = self._detect_window_state()
+            except Exception as exc:
+                logger.debug("_detect_window_state error: %s", exc)
+                return
+        self._set_pause("focus", focused and on_focused != "keep", on_focused)
+        self._set_pause("maximize", maximized and on_maximized != "keep", on_maximized)
 
-        if on_focused == "keep" and on_maximized == "keep":
-            changed = "focus" in self._pause_reasons or "maximize" in self._pause_reasons
-            self._pause_reasons.discard("focus")
-            self._pause_reasons.discard("maximize")
-            if changed and not initial:
+        # Elsewhere the engine looks for fullscreen windows itself.
+        on_fullscreen = str(_cfg.get("on_app_fullscreen", "pause"))
+        app = self._windows.fullscreen_app(
+            bool(_cfg.get("fullscreen_pause_only_active", False)),
+            [
+                name for app in _cfg.get("fullscreen_ignore_appids", [])
+                for name in (str(app), f"steam_app_{app}")
+            ],
+        )
+        self._set_pause("fullscreen", app is not None and on_fullscreen != "keep", on_fullscreen)
+
+    def _set_pause(self, reason: str, wanted: bool, how: str) -> None:
+        """Add or remove one reason for the wallpapers to stand still."""
+        if wanted == (reason in self._pause_reasons):
+            return
+        logger.info("Pause because of %s: %s", reason, how if wanted else "over")
+        if wanted:
+            self._pause_reasons.add(reason)
+            self._stand_still(how)
+        else:
+            self._pause_reasons.discard(reason)
+            if not self._pause_reasons:
                 self._apply_all()
-            return
 
-        try:
-            is_focused, is_maximized = self._detect_window_state()
-        except Exception as exc:
-            logger.debug("_detect_window_state error: %s", exc)
-            return
-
-        # Focus
-        if on_focused != "keep":
-            if is_focused:
-                if "focus" not in self._pause_reasons:
-                    self._pause_reasons.add("focus")
-                    if not initial:
-                        self._stand_still(on_focused)
-                        logger.info("Window focus detected (on_app_focused=%s)", on_focused)
-            else:
-                was = "focus" in self._pause_reasons
-                self._pause_reasons.discard("focus")
-                if was and not initial and not self._pause_reasons:
-                    self._apply_all()
-
-        # Maximize
-        if on_maximized != "keep":
-            if is_maximized:
-                if "maximize" not in self._pause_reasons:
-                    self._pause_reasons.add("maximize")
-                    if not initial:
-                        self._stand_still(on_maximized)
-                        logger.info("Maximized window detected (on_app_maximized=%s)", on_maximized)
-            else:
-                was = "maximize" in self._pause_reasons
-                self._pause_reasons.discard("maximize")
-                if was and not initial and not self._pause_reasons:
-                    self._apply_all()
+    def _on_windows_changed(self, windows: Windows) -> None:
+        self._windows = windows
+        self._check_window_state_pause()
 
     def _stand_still(self, how: str) -> None:
         """Pause the wallpapers, or stop the engine if *how* is ``"stop"``."""

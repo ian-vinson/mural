@@ -404,6 +404,7 @@ def main(argv: list[str] | None = None) -> int:
     app.setApplicationName(APP_NAME)
     app.setApplicationVersion(APP_VERSION)
     app.setOrganizationName("Mural")
+    app.setDesktopFileName("mural")
     # Keep the process alive when the main window is closed (tray keeps it running).
     app.setQuitOnLastWindowClosed(False)
 
