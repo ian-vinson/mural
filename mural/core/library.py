@@ -3,11 +3,12 @@
 # Mural — Animated Wallpaper Platform for Linux
 # GPL v3 — see LICENSE
 
-"""What Mural remembers about the library: favourites, and age ratings not to show.
+"""What Mural remembers about the library: favourites, folders, and age ratings not to show.
 
 ``~/.config/mural/library.json``::
 
-    {"version": 1, "favourites": ["/real/path", ...], "hidden_ratings": ["Mature"]}
+    {"version": 1, "favourites": ["/real/path", ...], "hidden_ratings": ["Mature"],
+     "folders": ["/chosen/path", ...]}
 """
 
 from __future__ import annotations
@@ -21,6 +22,8 @@ import tempfile
 from collections.abc import Iterable
 from pathlib import Path
 from typing import Any
+
+from mural.config import config
 
 logger = logging.getLogger(__name__)
 
@@ -41,11 +44,12 @@ def rating_name(value: Any) -> str:
 
 
 class LibraryState:
-    """Favourites and hidden ratings. Every change is saved at once."""
+    """Favourites, hidden ratings and added folders. Every change is saved at once."""
 
     def __init__(self) -> None:
         self._favourites: set[str] = set()
         self._hidden: set[str] = set()
+        self._folders: list[str] = []
         self._rest: dict[str, Any] = {}
         self._readable = True
         self._load()
@@ -64,6 +68,7 @@ class LibraryState:
             data = data if isinstance(data, dict) else {}
         self._favourites = {p for p in _list(data.get("favourites")) if isinstance(p, str)}
         self._hidden = {r for r in _list(data.get("hidden_ratings")) if r in RATINGS}
+        self._folders = [f for f in _list(data.get("folders")) if isinstance(f, str) and f]
         self._rest = data
 
     def _save(self) -> None:
@@ -78,6 +83,7 @@ class LibraryState:
             "version": VERSION,
             "favourites": sorted(self._favourites),
             "hidden_ratings": [r for r in RATINGS if r in self._hidden],
+            "folders": self._folders,
         }
         handle, name = tempfile.mkstemp(dir=LIBRARY_FILE.parent, prefix=LIBRARY_FILE.name)
         try:
@@ -115,6 +121,27 @@ class LibraryState:
         except OSError:
             self._hidden = before
             raise
+
+    @property
+    def folders(self) -> tuple[Path, ...]:
+        """The folders added in the library."""
+        return tuple(map(Path, self._folders))
+
+    def set_folders(self, folders: Iterable[Path]) -> None:
+        """Remember which folders to look in, besides those of Steam."""
+        before = self._folders
+        self._folders = list(dict.fromkeys(map(str, folders)))
+        try:
+            self._save()
+        except OSError:
+            self._folders = before
+            raise
+
+
+def extra_folders(state: LibraryState | None = None) -> list[Path]:
+    """Every added folder: from the library, and ``extra_library_dirs`` in the settings."""
+    from_settings = [Path(f).expanduser() for f in _list(config.extra_library_dirs) if f]
+    return list(dict.fromkeys([*(state or LibraryState()).folders, *from_settings]))
 
 
 def _key(wallpaper: str) -> str:

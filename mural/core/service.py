@@ -34,12 +34,12 @@ import argparse
 import json
 import logging
 import os
-import random
 import signal
 import sys
 import threading
 import time
 from pathlib import Path
+from collections.abc import Callable
 from typing import Any
 
 # GLib must be imported before dasbus touches the event loop.
@@ -57,6 +57,8 @@ from mural.adapters.plasma_windows import PlasmaWindows, Windows
 from mural.backend.discovery import DiscoveryResult, discover, find_lwe_binary
 from mural.backend.runner import RUNTIME_DIR, BackendRunner, WallpaperAssignment
 from mural.config import config as _cfg, DOWNLOAD_DIR
+from mural.core import wallpapers
+from mural.core.library import LibraryState, extra_folders
 from mural.core import options
 from mural.core.playlist import PlaylistStore
 from mural.core.monitor_manager import MonitorManager
@@ -549,34 +551,22 @@ class MuralCoreService(IMuralCore):
             return "{}"
 
     def NextWallpaper(self) -> bool:  # type: ignore[override]
-        wallpapers = sorted(self._discover_library_wallpapers(), key=lambda p: p.name.lower())
-        if not wallpapers:
-            return False
-        monitors = self.GetMonitors()
-        if not monitors:
-            return False
-        current = self.GetCurrentWallpaper(monitors[0])
-        current_paths = [str(w) for w in wallpapers]
-        try:
-            idx = current_paths.index(current)
-            next_path = str(wallpapers[(idx + 1) % len(wallpapers)])
-        except ValueError:
-            next_path = str(wallpapers[0])
-        ok = False
-        for monitor in monitors:
-            ok = self.SetWallpaper(monitor, next_path) or ok
-        return ok
+        return self._change_to(wallpapers.next_after)
 
     def RandomWallpaper(self) -> bool:  # type: ignore[override]
-        wallpapers = self._discover_library_wallpapers()
-        if not wallpapers:
-            return False
+        return self._change_to(wallpapers.random_other)
+
+    def _change_to(self, choose: Callable[[str, list[Path], frozenset[str]], Path | None]) -> bool:
+        """Show the wallpaper *choose* picks on all monitors."""
         monitors = self.GetMonitors()
         if not monitors:
             return False
-        current = self.GetCurrentWallpaper(monitors[0])
-        candidates = [w for w in wallpapers if str(w) != current]
-        pick = random.choice(candidates if candidates else wallpapers)  # noqa: S311
+        # Read again each time: the library window changes the file.
+        library = LibraryState()
+        found = wallpapers.installed(self._library_folders(library))
+        pick = choose(self.GetCurrentWallpaper(monitors[0]), found, library.hidden_ratings)
+        if pick is None:
+            return False
         ok = False
         for monitor in monitors:
             ok = self.SetWallpaper(monitor, str(pick)) or ok
@@ -1696,20 +1686,13 @@ class MuralCoreService(IMuralCore):
         logger.info("RenameProfile: %s → %r", profile_id[:8], new_name)
         return True
 
-    def _discover_library_wallpapers(self) -> list[Path]:
-        """Scan Steam Workshop, downloads, and extra dirs for wallpaper dirs."""
-        dirs: list[Path] = []
-        for root_str in self._STEAM_ROOTS:
-            wp = Path(root_str).expanduser() / "steamapps" / "workshop" / "content" / self._WORKSHOP_ID
-            if wp.is_dir():
-                dirs.extend(p for p in wp.iterdir() if p.is_dir())
-        if DOWNLOAD_DIR.is_dir():
-            dirs.extend(p for p in DOWNLOAD_DIR.iterdir() if p.is_dir())
-        for extra in _cfg.get("extra_library_dirs", []):
-            p = Path(extra).expanduser()
-            if p.is_dir():
-                dirs.extend(c for c in p.iterdir() if c.is_dir())
-        return dirs
+    def _library_folders(self, library: LibraryState) -> list[Path]:
+        """Where wallpapers are: Steam's Workshop, downloads and added folders."""
+        steam = [
+            Path(root).expanduser() / "steamapps" / "workshop" / "content" / self._WORKSHOP_ID
+            for root in self._STEAM_ROOTS
+        ]
+        return [*steam, DOWNLOAD_DIR, *extra_folders(library)]
 
 
 # ---------------------------------------------------------------------------

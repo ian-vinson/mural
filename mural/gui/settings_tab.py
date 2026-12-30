@@ -187,7 +187,8 @@ def _schedule_preview_image(wallpaper_path: str) -> str | None:
 
 def _scan_library_dirs() -> list[Path]:
     """Return up to 200 wallpaper dirs from Steam Workshop + download dirs."""
-    from mural.config import config as _mcfg, DOWNLOAD_DIR as _DDIR
+    from mural.config import DOWNLOAD_DIR as _DDIR
+    from mural.core.library import extra_folders
 
     _STEAM_ROOTS = (
         "~/.steam/steam",
@@ -204,8 +205,7 @@ def _scan_library_dirs() -> list[Path]:
             dirs.extend(p for p in wp.iterdir() if p.is_dir())
     if _DDIR.is_dir():
         dirs.extend(p for p in _DDIR.iterdir() if p.is_dir())
-    for extra in _mcfg.get("extra_library_dirs", []):
-        ep = Path(extra).expanduser()
+    for ep in extra_folders():
         if ep.is_dir():
             dirs.extend(c for c in ep.iterdir() if c.is_dir())
     return dirs[:200]

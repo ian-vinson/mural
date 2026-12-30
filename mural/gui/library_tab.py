@@ -31,6 +31,7 @@ from __future__ import annotations
 
 import json
 import logging
+from collections.abc import Iterable
 from pathlib import Path
 from typing import ClassVar
 
@@ -56,7 +57,7 @@ from PySide6.QtWidgets import (
 
 from shiboken6 import isValid
 
-from mural.core.library import RATINGS, UNRATED, LibraryState, rating_name
+from mural.core.library import RATINGS, UNRATED, LibraryState, extra_folders, rating_name
 from mural.gui.wallpaper_card import WallpaperCard, WallpaperInfo
 from mural.gui.workers import Worker
 from mural.utils import workshop
@@ -561,8 +562,8 @@ class LibraryTab(QWidget):
         self._tag_buttons: dict[str, QPushButton] = {}
         self._scan_worker: _LibraryScanWorker | None = None
         self._thumb_worker: _ThumbnailGenWorker | None = None
-        self._extra_dirs: list[Path] = []
         self._scanning: bool = False
+        self._scan_again = False
         self._seen_paths: set[str] = set()
         self._seen_real_paths: set[str] = set()
         self._path_to_card: dict[str, WallpaperCard] = {}
@@ -661,11 +662,13 @@ class LibraryTab(QWidget):
         workshop_btn.clicked.connect(lambda: self._open_workshop())
         toolbar.addWidget(workshop_btn)
 
-        # Add folder button
-        add_btn = QPushButton("+ Add Folder")
-        add_btn.setFixedHeight(30)
-        add_btn.clicked.connect(self._add_folder)
-        toolbar.addWidget(add_btn)
+        folders_btn = QPushButton("Folders")
+        folders_btn.setFixedHeight(30)
+        folders_btn.setToolTip("Add folders with your own wallpapers")
+        self._folder_menu = QMenu(folders_btn)
+        self._folder_menu.aboutToShow.connect(self._fill_folder_menu)
+        folders_btn.setMenu(self._folder_menu)
+        toolbar.addWidget(folders_btn)
 
         return toolbar
 
@@ -728,21 +731,16 @@ class LibraryTab(QWidget):
     def _start_scan(self) -> None:
         """Begin a background scan of default + user-added directories."""
         if self._scanning:
+            self._scan_again = True
             return
+        self._scan_again = False
         seen_dirs: set[str] = set()
         dirs: list[Path] = []
-        for d in list(_detect_steam_workshop_paths()) + self._extra_dirs:
+        for d in list(_detect_steam_workshop_paths()) + extra_folders(self._state):
             key = str(d)
             if key not in seen_dirs:
                 seen_dirs.add(key)
                 dirs.append(d)
-        if not dirs:
-            self._status_label.setText(
-                "No wallpaper directories found. Click '+ Add Folder' to add one."
-            )
-            self._progress.hide()
-            return
-
         if self._scan_worker and self._scan_worker.isRunning():
             self._scan_worker.quit()
             self._scan_worker.wait()
@@ -759,6 +757,14 @@ class LibraryTab(QWidget):
         self._clear_btn.hide()
         self._seen_paths.clear()
         self._seen_real_paths.clear()
+
+        if not dirs:
+            self._status_label.setText(
+                "No wallpaper directories found. Click 'Folders' to add one."
+            )
+            self._progress.hide()
+            return
+
         self._scanning = True
 
         self._progress.show()
@@ -791,6 +797,9 @@ class LibraryTab(QWidget):
     def _on_scan_complete(self, total: int) -> None:
         """Hide the progress bar, rebuild tag chips, and update the status label."""
         self._scanning = False
+        if self._scan_again:
+            self._start_scan()
+            return
         self._progress.hide()
         self._rebuild_tag_row()
         self._update_status()
@@ -1076,10 +1085,33 @@ class LibraryTab(QWidget):
             str(Path.home()),
         )
         if directory:
-            path = Path(directory)
-            if path not in self._extra_dirs:
-                self._extra_dirs.append(path)
-                self._start_scan()
+            self._set_folders([*self._state.folders, Path(directory)])
+
+    def _fill_folder_menu(self) -> None:
+        """List the added folders, each with a way to take it out again."""
+        self._folder_menu.clear()
+        self._folder_menu.addAction("Add Folder…").triggered.connect(self._add_folder)
+        if self._state.folders:
+            self._folder_menu.addSeparator()
+        for folder in self._state.folders:
+            # Qt would take a single & for a shortcut.
+            name = str(folder).replace("&", "&&")
+            action = self._folder_menu.addAction(f"Remove {name} from the Library")
+            action.setToolTip("Nothing on the disk is deleted")
+            action.triggered.connect(
+                lambda _=False, f=folder: self._set_folders(x for x in self._state.folders if x != f)
+            )
+
+    def _set_folders(self, folders: Iterable[Path]) -> None:
+        """Remember the added folders and look for wallpapers again."""
+        before = self._state.folders
+        try:
+            self._state.set_folders(folders)
+        except OSError as exc:
+            self._cannot_save(exc)
+            return
+        if self._state.folders != before:
+            self._start_scan()
 
     # ------------------------------------------------------------------
     # Helpers

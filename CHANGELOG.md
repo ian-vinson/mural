@@ -19,14 +19,18 @@ All notable changes to Mural are documented here.
 - Favourites: click the star on a wallpaper, and show only those with the button above the library.
 - Choosing which age ratings the library shows. Wallpapers without a rating have their own entry.
 - Opening a wallpaper's page, or the whole Workshop, in Steam, to subscribe or unsubscribe there.
+- Removing added folders from the library again.
 - CI: tests, ruff and a package build.
 
 ### Changed
+- "Next" and "random" skip wallpapers whose age rating is hidden in the library.
 - Options are saved for each monitor, also when several show the same wallpaper. They moved to
   `~/.config/mural/wallpaper_options.json`; the old file stays as it was.
 - Double-clicking a wallpaper uses the monitor chosen in the panel instead of always the first one.
 
 ### Fixed
+- "Next" showed the same wallpaper again every other time, because Steam's folder was listed twice.
+- Folders added to the library were forgotten when Mural was closed.
 - Closing Mural while it waited for a server ended it with a crash.
 - Filtering a large library froze the window for seconds, because every picture was loaded again.
 - Dropdown options saved the place in the list instead of the value.
