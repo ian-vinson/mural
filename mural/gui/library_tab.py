@@ -35,6 +35,7 @@ from pathlib import Path
 from typing import ClassVar
 
 from PySide6.QtCore import Qt, QThread, QTimer, Signal
+from PySide6.QtGui import QPixmap
 from PySide6.QtWidgets import (
     QCheckBox,
     QFileDialog,
@@ -564,6 +565,8 @@ class LibraryTab(QWidget):
         self._seen_paths: set[str] = set()
         self._seen_real_paths: set[str] = set()
         self._path_to_card: dict[str, WallpaperCard] = {}
+        # Loading these takes seconds, so filtering uses them again.
+        self._thumbnails: dict[str, QPixmap] = {}
 
         self._build_ui()
         self._start_scan()
@@ -747,6 +750,7 @@ class LibraryTab(QWidget):
         self._all_infos.clear()
         self._visible_cards.clear()
         self._path_to_card.clear()
+        self._thumbnails.clear()
         self._selected_card = None
         self._active_tags.clear()
         self._tag_buttons.clear()
@@ -823,10 +827,10 @@ class LibraryTab(QWidget):
         card = self._path_to_card.get(wallpaper_path)
         if card is None:
             return
-        from PySide6.QtGui import QPixmap
         px = QPixmap(thumbnail_path)
         if not px.isNull():
             card.set_thumbnail(px)
+            self._thumbnails[wallpaper_path] = card.thumbnail
         card.info.thumbnail_path = thumbnail_path
 
     # ------------------------------------------------------------------
@@ -1006,7 +1010,13 @@ class LibraryTab(QWidget):
 
     def _add_card(self, info: WallpaperInfo) -> None:
         """Create a card for *info* and add it to the grid."""
-        card = WallpaperCard(info, favourite=self._state.is_favourite(info.path))
+        card = WallpaperCard(
+            info,
+            favourite=self._state.is_favourite(info.path),
+            thumbnail=self._thumbnails.get(info.path),
+        )
+        if card.thumbnail is not None:
+            self._thumbnails[info.path] = card.thumbnail
         card.selected.connect(self._on_card_selected)
         card.apply_requested.connect(self.wallpaper_apply_requested)
         card.add_to_playlist_requested.connect(self.add_to_playlist_requested)

@@ -166,12 +166,16 @@ class WallpaperCard(QWidget):
         info: WallpaperInfo,
         parent: QWidget | None = None,
         favourite: bool | None = None,
+        thumbnail: QPixmap | None = None,
     ) -> None:
-        """*favourite* is ``None`` where there are no favourites, and no star."""
+        """*favourite* is ``None`` where there are no favourites, and no star.
+
+        *thumbnail* is that of an earlier card, so it isn't loaded again.
+        """
         super().__init__(parent)
         self._info = info
         self._favourite = favourite
-        self._thumbnail: QPixmap | None = None
+        self._thumbnail = thumbnail
         self._hovered = False
         self._selected = False
         self._has_props = self._check_has_props()
@@ -183,7 +187,8 @@ class WallpaperCard(QWidget):
         self.setMouseTracking(True)
         self.setAttribute(Qt.WidgetAttribute.WA_Hover, True)
 
-        self._load_thumbnail()
+        if thumbnail is None:
+            self._load_thumbnail()
 
     # ------------------------------------------------------------------
     # Public API
@@ -203,6 +208,11 @@ class WallpaperCard(QWidget):
         if self._selected != selected:
             self._selected = selected
             self.update()
+
+    @property
+    def thumbnail(self) -> QPixmap | None:
+        """The picture as it's drawn, or ``None`` without one."""
+        return self._thumbnail
 
     @property
     def favourite(self) -> bool:

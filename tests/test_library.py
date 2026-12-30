@@ -15,6 +15,7 @@ import pytest
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 from PySide6.QtCore import QPoint, Qt  # noqa: E402
+from PySide6.QtGui import QPixmap  # noqa: E402
 from PySide6.QtTest import QTest  # noqa: E402
 from PySide6.QtWidgets import QApplication, QMenu, QMessageBox  # noqa: E402
 
@@ -207,6 +208,25 @@ def test_options_changed_for_a_wallpaper_that_is_filtered_out(tmp_path):
     tab._rating_boxes["Mature"].click()
     QTest.qWait(20)  # the old cards are deleted now
     tab.refresh_card_indicators(path)
+
+
+def test_filtering_does_not_load_pictures_again(tmp_path, monkeypatch):
+    folder = _wallpaper(tmp_path, 1, preview="preview.png")
+    picture = QPixmap(40, 30)
+    picture.fill(Qt.GlobalColor.red)
+    assert picture.save(str(folder / "preview.png"))
+    tab = LibraryTab()
+    tab._on_wallpaper_found(_classify_directory(folder))
+    before = tab._visible_cards[0].thumbnail
+
+    def _again(_card):
+        raise AssertionError("loaded again")
+
+    monkeypatch.setattr(WallpaperCard, "_load_thumbnail", _again)
+    tab._set_type_filter("scene")
+    assert _shown(tab) == []
+    tab._set_type_filter("all")
+    assert before is not None and tab._visible_cards[0].thumbnail is before
 
 
 # --- the menu and the Workshop -----------------------------------------------
