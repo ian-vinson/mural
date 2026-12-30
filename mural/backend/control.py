@@ -76,8 +76,14 @@ class EngineControl:
             time.sleep(0.05)
         return False
 
-    def listen(self, on_screens: Callable[[dict[str, Any]], None]) -> None:
+    def listen(
+        self,
+        on_screens: Callable[[dict[str, Any]], None],
+        on_shortcut: Callable[[str, str], None] | None = None,
+    ) -> None:
         """Report the connected monitors, now and whenever they change.
+
+        *on_shortcut* gets the monitor and name of every shortcut that is clicked.
 
         Returns when the engine is gone, or right away if it can't do this.
         """
@@ -94,6 +100,8 @@ class EngineControl:
                         connected = message.get("connected")
                         if isinstance(connected, dict):
                             on_screens(connected)
+                        elif message.get("event") == "shortcut" and on_shortcut:
+                            on_shortcut(str(message.get("screen", "")), str(message.get("name", "")))
         except (OSError, ValueError, AttributeError) as exc:
             logger.debug("Stopped listening to the engine: %s", exc)
 

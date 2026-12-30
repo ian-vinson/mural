@@ -58,7 +58,7 @@ from mural.adapters.plasma_windows import PlasmaWindows, Windows
 from mural.backend.discovery import DiscoveryResult, discover, find_lwe_binary
 from mural.backend.runner import RUNTIME_DIR, BackendRunner, WallpaperAssignment
 from mural.config import config as _cfg, DOWNLOAD_DIR
-from mural.core import automation, wallpapers
+from mural.core import automation, shortcuts, wallpapers
 from mural.core.automation import Rule, RuleStore, Watch
 from mural.core.library import LibraryState, extra_folders
 from mural.core import options
@@ -402,6 +402,7 @@ class MuralCoreService(IMuralCore):
             on_running_changed=self._on_engine_running_changed,
             on_screens_changed=self._on_screens_changed,
             on_wallpaper_failed=self._on_wallpaper_failed,
+            on_shortcut=self._on_shortcut,
         )
 
     # ------------------------------------------------------------------
@@ -631,6 +632,18 @@ class MuralCoreService(IMuralCore):
             self._pause_reasons.add("manual")
             logger.info("TogglePause → paused")
             return True
+
+    def _on_shortcut(self, monitor: str, name: str) -> None:
+        """Called from the runner's threads: somebody clicked a place for a shortcut."""
+        def _open() -> bool:
+            path = self._shown_on(monitor)
+            target = options.load(path, monitor).shortcuts.get(name, "") if path else ""
+            logger.info("Shortcut %r on %s: %s", name, monitor, target.partition(":")[0] or "nothing chosen")
+            if target:
+                shortcuts.run(target)
+            return False
+
+        GLib.idle_add(_open)
 
     def GetGpuMemory(self) -> str:  # type: ignore[override]
         try:

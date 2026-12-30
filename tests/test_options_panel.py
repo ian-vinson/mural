@@ -180,8 +180,9 @@ def test_every_type_of_option(tmp_path):
     })
     assert not panel._options_box.isHidden()
     assert [option.key for option, _ in panel._rows] == [
-        "switch", "size", "mode", "tint", "name", "photo", "clip", "folder", "hint",
+        "switch", "size", "mode", "tint", "name", "photo", "clip", "folder", "hint", "key",
     ]
+    assert _row(panel, "key").isHidden()  # this engine can't tell about clicks
     _row(panel, "switch").setChecked(True)
     _row(panel, "size").findChild(Number).box.setValue(1.5)
     _row(panel, "mode").findChild(QComboBox).setCurrentIndex(1)

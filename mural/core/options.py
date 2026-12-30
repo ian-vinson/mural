@@ -15,7 +15,8 @@
 A monitor without an entry uses ``shared``. ``display`` has the names and units
 of the engine's display settings (``docs/CONTROL_SOCKET.md`` there), and
 ``properties`` those of the wallpaper's author, as text. Only what differs from
-the default is saved.
+the default is saved. ``shortcuts``, if there, is what clicks on its places for
+shortcuts open.
 
 The app writes the file and the service reads it, so it's replaced in one step.
 """
@@ -50,20 +51,24 @@ class WallpaperOptions:
 
     display: dict[str, Any] = field(default_factory=dict)
     properties: dict[str, str] = field(default_factory=dict)
+    # What its shortcuts open, see mural/core/shortcuts.py. The wallpaper never learns it.
+    shortcuts: dict[str, str] = field(default_factory=dict)
 
     @classmethod
     def from_json(cls, data: Any) -> WallpaperOptions:
         """Read an entry, leaving out whatever makes no sense."""
         if not isinstance(data, dict):
             return cls()
-        display, properties = data.get("display"), data.get("properties")
+        display, properties, shortcuts = map(data.get, ("display", "properties", "shortcuts"))
         return cls(
             dict(display) if isinstance(display, dict) else {},
             {str(k): str(v) for k, v in properties.items()} if isinstance(properties, dict) else {},
+            {str(k): str(v) for k, v in shortcuts.items()} if isinstance(shortcuts, dict) else {},
         )
 
     def to_json(self) -> dict[str, Any]:
-        return {"display": self.display, "properties": self.properties}
+        data: dict[str, Any] = {"display": self.display, "properties": self.properties}
+        return {**data, "shortcuts": self.shortcuts} if self.shortcuts else data
 
 
 def _key(wallpaper: str) -> str:
@@ -159,7 +164,7 @@ def is_customised(wallpaper: str) -> bool:
         return False
     monitors = entry.get("monitors")
     entries = [entry.get("shared"), *(monitors.values() if isinstance(monitors, dict) else ())]
-    return any(item.display or item.properties for item in map(WallpaperOptions.from_json, entries))
+    return any(item.display or item.properties or item.shortcuts for item in map(WallpaperOptions.from_json, entries))
 
 
 def copy_to_monitor(wallpaper: str, source: str, target: str) -> None:

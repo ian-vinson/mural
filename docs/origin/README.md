@@ -15,5 +15,6 @@
 | Favourites and hidden age ratings | Our own work. The ratings are the values of `contentrating` in the `project.json` files of installed wallpapers |
 | Links that open the Workshop in Steam | Valve's public documentation of the Steam browser protocol |
 | Presets of the user, copying and swapping monitors, mirroring on some | Our own work |
+| Shortcuts of wallpapers, hidden icons | Our own design. The names `usershortcut` and `openUserShortcut` are from the public documentation of Wallpaper Engine |
 | Automation rules | Our own design. That Wallpaper Engine has rules for running apps and for sound is known from its public documentation |
 | Length of the server's secret | RFC 7518, section 3.2 |

@@ -42,6 +42,7 @@ class EngineFeatures:
     version: str = ""
     options: frozenset[str] = frozenset()
     commands: frozenset[str] = frozenset()
+    events: frozenset[str] = frozenset()
     choices: dict[str, list[str]] = field(default_factory=dict)
 
     @classmethod
@@ -54,6 +55,7 @@ class EngineFeatures:
                 version=str(described["version"]),
                 options=frozenset(map(str, described["options"])),
                 commands=frozenset(map(str, described["commands"])),
+                events=frozenset(map(str, described.get("events", ()))),
                 choices={
                     str(option): [str(value) for value in values]
                     for option, values in described.get("choices", {}).items()
@@ -104,6 +106,7 @@ class EngineFeatures:
             "version": self.version,
             "options": sorted(self.options),
             "commands": sorted(self.commands),
+            "events": sorted(self.events),
             "choices": self.choices,
         }
 

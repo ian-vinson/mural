@@ -331,10 +331,12 @@ class BackendRunner:
         on_running_changed: Callable[[bool], None] | None = None,
         on_screens_changed: Callable[[dict], None] | None = None,
         on_wallpaper_failed: Callable[[str, str, str], None] | None = None,
+        on_shortcut: Callable[[str, str], None] | None = None,
     ) -> None:
         self._on_running_changed = on_running_changed
         self._on_screens_changed = on_screens_changed
         self._on_wallpaper_failed = on_wallpaper_failed
+        self._on_shortcut = on_shortcut
         self._binary = Path(binary_path)
         self._assets = Path(assets_path) if assets_path else None
         self._on_unexpected_exit = on_unexpected_exit
@@ -1323,7 +1325,7 @@ class BackendRunner:
         if self._on_screens_changed and self._control is not None:
             threading.Thread(
                 target=self._listen_for_screens,
-                args=(self._process, self._control, self._on_screens_changed),
+                args=(self._process, self._control, self._on_screens_changed, self._on_shortcut),
                 name="lwe-screens",
                 daemon=True,
             ).start()
@@ -1333,9 +1335,10 @@ class BackendRunner:
         process: "subprocess.Popen[bytes]",
         control: EngineControl,
         on_screens: Callable[[dict], None],
+        on_shortcut: Callable[[str, str], None] | None,
     ) -> None:
         if control.wait_ready(_READY_TIMEOUT, lambda: process.poll() is not None):
-            control.listen(on_screens)
+            control.listen(on_screens, on_shortcut)
 
     def _forget_control(self) -> None:
         """The engine is gone: drop its socket and tell whoever listens."""

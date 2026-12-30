@@ -38,6 +38,7 @@ from PySide6.QtWidgets import (
 from mural.core import options
 from mural.core.options import WallpaperOptions
 from mural.gui.presets import PresetsButton
+from mural.gui.shortcut_button import ShortcutButton
 from mural.utils.conditions import holds
 from mural.utils.placement import move, place
 from mural.utils.properties import Project, WallpaperProperty, parse_properties, resolve
@@ -420,6 +421,7 @@ class OptionsPanel(QWidget):
         self._display_rows: dict[str, QWidget] = {}
         self._show_display: dict[str, Callable[[Any], None]] = {}
         self._rows: list[tuple[WallpaperProperty, QWidget]] = []
+        self._has_shortcuts = False  # until the engine says so
         self._wheel = _NoAccidentalWheel(self)
 
         self._unsaved = False
@@ -647,7 +649,7 @@ class OptionsPanel(QWidget):
             if widget is not None:
                 self._options_layout.addWidget(widget)
                 self._rows.append((option, widget))
-        self._options_box.setVisible(any(option.has_value for option, _ in self._rows))
+        self._options_box.setVisible(any(option.has_value or option.type == "shortcut" for option, _ in self._rows))
         self._show_matching()
 
     def _create(self, option: WallpaperProperty) -> QWidget | None:
@@ -732,7 +734,9 @@ class OptionsPanel(QWidget):
             line_edit.textEdited.connect(lambda new: choose(new, _TYPING_DELAY_MS))
             control = line_edit
         else:
-            return None  # shortcuts start programs in Windows
+            shortcut = ShortcutButton(self._chosen.shortcuts.get(option.key, ""))
+            shortcut.changed.connect(lambda new: self._choose_shortcut(option.key, new))
+            control = shortcut
 
         row = QWidget()
         layout = QVBoxLayout(row)
@@ -754,6 +758,13 @@ class OptionsPanel(QWidget):
         self._show_matching()
         self._save_soon(delay)
 
+    def _choose_shortcut(self, key: str, target: str) -> None:
+        self._chosen.shortcuts.pop(key, None)
+        if target:
+            self._chosen.shortcuts[key] = target
+        self._show_matching()
+        self._save_soon()
+
     def _show_matching(self) -> None:
         """Show the options whose conditions are true with the current values."""
         values = {
@@ -762,18 +773,19 @@ class OptionsPanel(QWidget):
         }
         heading: QWidget | None = None
         for option, widget in self._rows:
-            visible = holds(option.condition, values)
+            visible = holds(option.condition, values) and (option.type != "shortcut" or self._has_shortcuts)
             widget.setVisible(visible)
             if option.type == "group":
                 heading = widget if visible else None
                 widget.setVisible(False)  # until something below it is shown
             elif heading is not None and visible and option.type != "divider":
                 heading.setVisible(True)
-        self.options_reset.setEnabled(bool(self._chosen.properties))
+        self.options_reset.setEnabled(bool(self._chosen.properties or self._chosen.shortcuts))
         self.presets.refresh()
 
     def reset_properties(self) -> None:
         self._chosen.properties.clear()
+        self._chosen.shortcuts.clear()
         self._build_properties()
         self._save_soon()
 
@@ -800,7 +812,9 @@ class OptionsPanel(QWidget):
 
     def use(self, chosen: WallpaperOptions) -> None:
         """Replace all options with *chosen*, for example a preset."""
-        self._chosen = WallpaperOptions(dict(chosen.display), dict(chosen.properties))
+        self._chosen = WallpaperOptions(
+            dict(chosen.display), dict(chosen.properties), dict(chosen.shortcuts)
+        )
         self._show_values()
         self._after_display_change()
         self._build_properties()
@@ -809,6 +823,8 @@ class OptionsPanel(QWidget):
     def set_engine(self, engine: dict[str, Any]) -> None:
         """Only offer what the engine in use can do."""
         able = not engine or "set-display" in engine.get("commands", ())
+        self._has_shortcuts = "shortcut" in engine.get("events", ())
+        self._show_matching()
         for key, control in self._display_rows.items():
             control.setEnabled(able or key == "scaling")
         for button in self.alignment.values():
