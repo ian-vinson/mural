@@ -27,6 +27,7 @@ All notable changes to Mural are documented here.
 - Double-clicking a wallpaper uses the monitor chosen in the panel instead of always the first one.
 
 ### Fixed
+- Closing Mural while it waited for a server ended it with a crash.
 - Filtering a large library froze the window for seconds, because every picture was loaded again.
 - Dropdown options saved the place in the list instead of the value.
 - An engine without live options was ended by the signal meant to update them.

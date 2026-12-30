@@ -40,7 +40,6 @@ from PySide6.QtCore import (
     QByteArray,
     QRunnable,
     Qt,
-    QThread,
     QThreadPool,
     Signal,
     Slot,
@@ -61,6 +60,7 @@ from PySide6.QtWidgets import (
 )
 
 from mural.gui.wallpaper_card import WallpaperCard, WallpaperInfo
+from mural.gui.workers import Worker
 
 # Default platform API base URL; overridden by config in Phase 4.
 _DEFAULT_API_BASE = "https://api.mural.app/v1"
@@ -188,7 +188,7 @@ def _dict_to_wallpaper_info(data: dict[str, Any]) -> WallpaperInfo:
 # Background workers
 # ---------------------------------------------------------------------------
 
-class _FetchListingsWorker(QThread):
+class _FetchListingsWorker(Worker):
     """Fetches a page of wallpaper listings from the platform API.
 
     Args:
@@ -260,7 +260,7 @@ class _ThumbnailRunnable(QRunnable):
                 self._card.set_thumbnail(pixmap)
 
 
-class _DownloadWorker(QThread):
+class _DownloadWorker(Worker):
     """Downloads a wallpaper file to the local library directory.
 
     Args:

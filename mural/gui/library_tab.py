@@ -34,7 +34,7 @@ import logging
 from pathlib import Path
 from typing import ClassVar
 
-from PySide6.QtCore import Qt, QThread, QTimer, Signal
+from PySide6.QtCore import Qt, QTimer, Signal
 from PySide6.QtGui import QPixmap
 from PySide6.QtWidgets import (
     QCheckBox,
@@ -58,6 +58,7 @@ from shiboken6 import isValid
 
 from mural.core.library import RATINGS, UNRATED, LibraryState, rating_name
 from mural.gui.wallpaper_card import WallpaperCard, WallpaperInfo
+from mural.gui.workers import Worker
 from mural.utils import workshop
 from mural.utils.properties import resolve
 
@@ -92,7 +93,7 @@ _CARD_H = 150
 # Background scan worker
 # ---------------------------------------------------------------------------
 
-class _LibraryScanWorker(QThread):
+class _LibraryScanWorker(Worker):
     """Scans a list of directories for wallpapers on a background thread.
 
     Emits :attr:`wallpaper_found` for each discovered wallpaper so the
@@ -390,7 +391,7 @@ def _detect_steam_workshop_paths() -> list[Path]:
 # Background thumbnail generation worker
 # ---------------------------------------------------------------------------
 
-class _ThumbnailGenWorker(QThread):
+class _ThumbnailGenWorker(Worker):
     """Generates thumbnails for wallpapers that have no preview image.
 
     Runs lwe --screenshot in a background thread for each candidate.

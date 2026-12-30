@@ -435,7 +435,8 @@ def main(argv: list[str] | None = None) -> int:
         window.show()
 
     logger.info("Mural GUI ready")
-    return app.exec()
+    from mural.gui.workers import leave  # noqa: PLC0415
+    return leave(app.exec())
 
 
 if __name__ == "__main__":

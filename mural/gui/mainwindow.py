@@ -56,7 +56,7 @@ import threading
 from pathlib import Path
 from typing import Any, ClassVar
 
-from PySide6.QtCore import QSignalBlocker, QSize, Qt, QThread, QTimer
+from PySide6.QtCore import QSignalBlocker, QSize, Qt, QTimer
 from PySide6.QtCore import Signal
 from PySide6.QtGui import QAction, QColor, QCursor, QKeySequence, QPalette, QPixmap
 from PySide6.QtWidgets import (
@@ -88,6 +88,7 @@ from mural.gui.platform_tab import PlatformTab
 from mural.gui.playlist_tab import PlaylistTab
 from mural.gui.settings_tab import SettingsTab
 from mural.gui.wallpaper_card import WallpaperInfo
+from mural.gui.workers import Worker
 from mural.utils.properties import resolve
 
 _PREVIEW_MIN_W = 320
@@ -122,7 +123,7 @@ def _drain_preview_stderr(proc: "subprocess.Popen[bytes]") -> None:
 logger = logging.getLogger(__name__)
 
 
-class _PaletteWorker(QThread):
+class _PaletteWorker(Worker):
     """Extracts a color palette from an image in a background thread."""
 
     palette_ready = Signal(list)  # list[str] of hex colors, empty on failure
