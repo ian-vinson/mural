@@ -47,7 +47,6 @@ from PySide6.QtWidgets import (
     QDialog,
     QFileDialog,
     QFormLayout,
-    QGridLayout,
     QGroupBox,
     QHBoxLayout,
     QHeaderView,
@@ -73,7 +72,7 @@ from PySide6.QtWidgets import (
 
 from mural.backend.features import engine_problem
 from mural.backend.runner import DECODERS, RENDER_DEBUG_TYPES
-from mural.gui.automation import AutomationBox
+from mural.gui.automation import AutomationBox, WallpaperChooser, title_of
 
 _POWER_PRESETS = {
     "Gaming":  {
@@ -187,118 +186,18 @@ def _schedule_preview_image(wallpaper_path: str) -> str | None:
 
 
 def _scan_library_dirs() -> list[Path]:
-    """Return up to 200 wallpaper dirs from Steam Workshop + download dirs."""
-    from mural.config import DOWNLOAD_DIR as _DDIR
+    """All installed wallpapers, each once."""
+    from mural.config import DOWNLOAD_DIR
     from mural.core.library import extra_folders
+    from mural.core.wallpapers import installed
 
-    _STEAM_ROOTS = (
-        "~/.steam/steam",
-        "~/.local/share/Steam",
-        "~/.var/app/com.valvesoftware.Steam/.local/share/Steam",
-        "~/snap/steam/common/.local/share/Steam",
-    )
-    _WS_ID = "431960"
-
-    dirs: list[Path] = []
-    for root_str in _STEAM_ROOTS:
-        wp = Path(root_str).expanduser() / "steamapps" / "workshop" / "content" / _WS_ID
-        if wp.is_dir():
-            dirs.extend(p for p in wp.iterdir() if p.is_dir())
-    if _DDIR.is_dir():
-        dirs.extend(p for p in _DDIR.iterdir() if p.is_dir())
-    for ep in extra_folders():
-        if ep.is_dir():
-            dirs.extend(c for c in ep.iterdir() if c.is_dir())
-    return dirs[:200]
-
-
-class _WallpaperPickerDialog(QDialog):
-    """Minimal wallpaper picker that shows WallpaperCards from the local library."""
-
-    def __init__(self, parent: QWidget | None = None) -> None:
-        super().__init__(parent)
-        from mural.gui.wallpaper_card import WallpaperCard, WallpaperInfo
-
-        self.setWindowTitle("Pick Wallpaper")
-        self.resize(780, 520)
-        self.setModal(True)
-
-        layout = QVBoxLayout(self)
-        layout.setContentsMargins(8, 8, 8, 8)
-        layout.setSpacing(8)
-
-        self._selected_path: str | None = None
-
-        # Scrollable card grid
-        scroll = QScrollArea()
-        scroll.setWidgetResizable(True)
-        content = QWidget()
-        grid = QGridLayout(content)
-        grid.setContentsMargins(4, 4, 4, 4)
-        grid.setSpacing(8)
-
-        dirs = _scan_library_dirs()
-        COLS = 4
-        for i, wp_dir in enumerate(dirs):
-            name = wp_dir.name
-            wp_type = "video"
-            thumbnail = _schedule_preview_image(str(wp_dir))
-            proj = wp_dir / "project.json"
-            if proj.exists():
-                try:
-                    pdata = json.loads(proj.read_text(encoding="utf-8"))
-                    name = pdata.get("title") or name
-                    wp_type = pdata.get("type", "video").lower()
-                except Exception:
-                    pass
-            info = WallpaperInfo(
-                name=name,
-                path=str(wp_dir),
-                type=wp_type,
-                thumbnail_path=thumbnail,
-            )
-            card = WallpaperCard(info)
-            card.selected.connect(
-                lambda inf, s=self: setattr(s, "_selected_path", inf.path)
-            )
-            card.apply_requested.connect(self._on_apply_requested)
-            grid.addWidget(card, i // COLS, i % COLS)
-
-        if not dirs:
-            no_lbl = QLabel(
-                "No wallpapers found.\n"
-                "Add wallpapers to your library first."
-            )
-            no_lbl.setAlignment(Qt.AlignmentFlag.AlignCenter)
-            no_lbl.setStyleSheet("color: #888; font-size: 13px;")
-            grid.addWidget(no_lbl, 0, 0)
-
-        content.setLayout(grid)
-        scroll.setWidget(content)
-        layout.addWidget(scroll, 1)
-
-        # Buttons
-        btn_row = QHBoxLayout()
-        btn_row.addStretch()
-        select_btn = QPushButton("Select")
-        select_btn.setDefault(True)
-        select_btn.clicked.connect(self._on_select)
-        btn_row.addWidget(select_btn)
-        cancel_btn = QPushButton("Cancel")
-        cancel_btn.clicked.connect(self.reject)
-        btn_row.addWidget(cancel_btn)
-        layout.addLayout(btn_row)
-
-    def _on_apply_requested(self, info) -> None:
-        self._selected_path = info.path
-        self.accept()
-
-    def _on_select(self) -> None:
-        if self._selected_path:
-            self.accept()
-
-    def get_selected_path(self) -> str | None:
-        return self._selected_path
+    steam = [
+        Path(root).expanduser() / "steamapps/workshop/content/431960"
+        for root in ("~/.steam/steam", "~/.local/share/Steam",
+                     "~/.var/app/com.valvesoftware.Steam/.local/share/Steam",
+                     "~/snap/steam/common/.local/share/Steam")
+    ]
+    return installed([*steam, DOWNLOAD_DIR, *extra_folders()])
 
 
 def _load_settings() -> dict[str, Any]:
@@ -1343,7 +1242,7 @@ class SettingsTab(QWidget):
         self._sched_slots_widget.setEnabled(checked)
 
     def _pick_schedule_wallpaper(self, row: dict) -> None:
-        dlg = _WallpaperPickerDialog(self)
+        dlg = WallpaperChooser(self)
         if dlg.exec() == QDialog.DialogCode.Accepted:
             path = dlg.get_selected_path()
             if path:
@@ -1352,7 +1251,7 @@ class SettingsTab(QWidget):
     def _set_schedule_path(self, row: dict, path: str) -> None:
         row["path"] = path
         if path:
-            row["path_label"].setText(Path(path).name)
+            row["path_label"].setText(title_of(path))
             row["path_label"].setStyleSheet("font-size: 11px; color: #e0e0e0;")
             preview = _schedule_preview_image(path)
             if preview:
@@ -1507,7 +1406,7 @@ class SettingsTab(QWidget):
             self._activities_status_label.setStyleSheet("font-size: 11px; color: #888;")
 
     def _pick_activity_wallpaper(self, row: dict) -> None:
-        dlg = _WallpaperPickerDialog(self)
+        dlg = WallpaperChooser(self)
         if dlg.exec() == QDialog.DialogCode.Accepted:
             path = dlg.get_selected_path()
             if path:
@@ -1517,7 +1416,7 @@ class SettingsTab(QWidget):
         row["path"] = path
         lbl: QLabel = row["path_label"]
         if path:
-            lbl.setText(Path(path).name)
+            lbl.setText(title_of(path))
             lbl.setStyleSheet("font-size: 11px;")
         else:
             lbl.setText("(not set)")
