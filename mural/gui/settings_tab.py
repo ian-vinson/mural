@@ -22,7 +22,7 @@ Sections
 --------
 Monitors    — per-monitor wallpaper enable/disable and current assignment.
 Playback    — FPS cap, audio mute, battery pause, fullscreen detection.
-Performance — quality profile that maps to lwe runtime flags.
+Performance — picture quality of scenes, priority and video decoding.
 Autostart   — systemd ``--user enable/disable`` for mural-core.service.
 
 Settings are persisted to ``~/.config/mural/settings.json`` and applied
@@ -35,6 +35,7 @@ import json
 import os
 import shutil
 import subprocess
+from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
 
@@ -70,6 +71,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from mural.backend import quality
 from mural.backend.features import engine_problem
 from mural.backend.runner import DECODERS, RENDER_DEBUG_TYPES
 from mural.gui.automation import AutomationBox, WallpaperChooser, title_of
@@ -89,16 +91,30 @@ _POWER_PRESETS = {
     },
 }
 
+# Shown when the quality settings are none of the profiles.
+_CUSTOM_QUALITY = "Custom"
+
 _CONFIG_DIR = Path("~/.config/mural").expanduser()
 _SETTINGS_JSON = _CONFIG_DIR / "settings.json"
 _SYSTEMD_UNIT = "mural-core.service"
 
-# Maps quality profile name → lwe CLI flags (appended to BackendRunner command in Phase 2+)
-_QUALITY_PROFILES: dict[str, dict[str, Any]] = {
-    "Low":    {"fps": 15, "noautomute": False, "quality": "low"},
-    "Medium": {"fps": 30, "noautomute": False, "quality": "medium"},
-    "High":   {"fps": 60, "noautomute": False, "quality": "high"},
-    "Ultra":  {"fps": 0,  "noautomute": True,  "quality": "ultra"},
+# The settings for how good scenes look: what they are called, their levels and what to know about them.
+_QUALITY_CHOICES: dict[str, tuple[str, tuple[tuple[str, str], ...], str]] = {
+    "antialiasing": (
+        "Anti-aliasing:", (("Off", "none"), ("x2", "x2"), ("x4", "x4"), ("x8", "x8")),
+        "Smooth edges in wallpapers with 3D models. x8 rarely looks better than x4 and costs much more.",
+    ),
+    "texture_resolution": (
+        "Texture resolution:", (("Full", "full"), ("Half", "half")),
+        "Half needs less graphics memory, but pictures can look blurry.",
+    ),
+    "post_processing": (
+        "Glow:", (("Off", "disabled"), ("Simple", "enabled"), ("Best (HDR)", "ultra")),
+        "Light around bright things. HDR is only for wallpapers made for it, and needs more graphics memory.",
+    ),
+    "reflections": (
+        "Reflections:", (("On", "on"), ("Off", "off")), "Water and shiny things that mirror the rest of the wallpaper.",
+    ),
 }
 
 _SCHEDULE_SLOTS = [
@@ -126,7 +142,7 @@ _DEFAULT_SETTINGS: dict[str, Any] = {
     "clamping": "clamp",
     "render_debug": False,
     "render_debug_type": "full",
-    "quality_profile": "Medium",
+    **quality.DEFAULTS,
     "autostart": True,
     "playlist_interval_minutes": 0,
     "monitor_assignments": {},
@@ -960,20 +976,29 @@ class SettingsTab(QWidget):
         layout.addLayout(preset_row)
 
         self._quality_combo = QComboBox()
-        for name in _QUALITY_PROFILES:
-            self._quality_combo.addItem(name)
-        self._quality_combo.currentTextChanged.connect(self._on_quality_changed)
+        self._quality_combo.addItems([*quality.PROFILES, _CUSTOM_QUALITY])
+        # only a sign that the settings below are none of the profiles
+        self._quality_combo.model().item(len(quality.PROFILES)).setEnabled(False)
+        self._quality_combo.textActivated.connect(self._on_quality_profile)
 
-        quality_row = QHBoxLayout()
-        quality_row.addWidget(QLabel("Quality profile:"))
-        quality_row.addWidget(self._quality_combo)
-        quality_row.addStretch()
-        layout.addLayout(quality_row)
+        quality_form = QFormLayout()
+        quality_form.setFieldGrowthPolicy(QFormLayout.FieldGrowthPolicy.FieldsStayAtSizeHint)
+        quality_form.addRow("Picture quality:", self._quality_combo)
+        self._quality_combos: dict[str, QComboBox] = {}
+        for setting, (label, levels, hint) in _QUALITY_CHOICES.items():
+            combo = QComboBox()
+            for text, value in levels:
+                combo.addItem(text, value)
+            combo.setToolTip(hint)
+            combo.currentIndexChanged.connect(self._show_quality_profile)
+            quality_form.addRow(label, combo)
+            self._quality_combos[setting] = combo
+        layout.addLayout(quality_form)
 
-        self._quality_note = QLabel()
-        self._quality_note.setStyleSheet("color: #888; font-size: 11px;")
-        self._quality_note.setWordWrap(True)
-        layout.addWidget(self._quality_note)
+        quality_note = QLabel("Only for scenes, not for videos and web wallpapers. Saving a change restarts the wallpapers.")
+        quality_note.setStyleSheet("color: #888; font-size: 11px;")
+        quality_note.setWordWrap(True)
+        layout.addWidget(quality_note)
 
         self._engine_label = QLabel()
         self._engine_label.setStyleSheet("color: #888; font-size: 11px;")
@@ -1059,14 +1084,12 @@ class SettingsTab(QWidget):
 
         adv_toggle.clicked.connect(_toggle_adv)
 
-        self._on_quality_changed(self._quality_combo.currentText())
+        self._show_quality(quality.DEFAULTS)
         return box
 
     def _apply_preset(self, preset: dict) -> None:
         """Populate settings fields from a power-profile preset dict."""
-        idx = self._quality_combo.findText(preset["quality_profile"])
-        if idx >= 0:
-            self._quality_combo.setCurrentIndex(idx)
+        self._show_quality(quality.PROFILES[preset["quality_profile"]])
         self._fps_spin.setValue(preset["fps_limit"])
         self._mute_chk.setChecked(preset.get("mute_audio", False))
         if preset.get("fullscreen_pause", True):
@@ -1084,15 +1107,21 @@ class SettingsTab(QWidget):
         if "disable_particles" in preset:
             self._disable_particles_chk.setChecked(preset["disable_particles"])
 
-    def _on_quality_changed(self, name: str) -> None:
-        profile = _QUALITY_PROFILES.get(name, {})
-        fps = profile.get("fps", 30)
-        fps_str = "unlimited" if fps == 0 else f"{fps} fps"
-        self._quality_note.setText(
-            f"Renders at {fps_str}.  "
-            "Changing the profile updates the FPS limit above and is applied on next save."
-        )
-        self._fps_spin.setValue(fps)
+    def _on_quality_profile(self, name: str) -> None:
+        self._show_quality(quality.PROFILES.get(name, {}))
+
+    def _show_quality(self, chosen: Mapping[str, str]) -> None:
+        for setting, value in chosen.items():
+            index = self._quality_combos[setting].findData(value)
+            if index >= 0:
+                self._quality_combos[setting].setCurrentIndex(index)
+        self._show_quality_profile()
+
+    def _chosen_quality(self) -> dict[str, str]:
+        return {setting: combo.currentData() for setting, combo in self._quality_combos.items()}
+
+    def _show_quality_profile(self) -> None:
+        self._quality_combo.setCurrentText(quality.profile_of(self._chosen_quality()) or _CUSTOM_QUALITY)
 
     # ------------------------------------------------------------------
     # Playlist section
@@ -2301,10 +2330,8 @@ class SettingsTab(QWidget):
             "\n".join(s.get("pause_app_list", []))
         )
 
-        profile = s.get("quality_profile", "Medium")
-        idx = self._quality_combo.findText(profile)
-        if idx >= 0:
-            self._quality_combo.setCurrentIndex(idx)
+        # an old "quality_profile" only ever changed the frame rate, so it doesn't count
+        self._show_quality(quality.chosen(s))
 
         # Time-of-day schedule
         enabled = bool(s.get("time_schedule_enabled", False))
@@ -2370,7 +2397,7 @@ class SettingsTab(QWidget):
             "clamping": self._clamping_combo.currentText(),
             "render_debug": self._render_debug_chk.isChecked(),
             "render_debug_type": self._render_debug_type_combo.currentText(),
-            "quality_profile": self._quality_combo.currentText(),
+            **self._chosen_quality(),
             "autostart": self._autostart_chk.isChecked(),
             "playlist_interval_minutes": self._playlist_spin.value(),
             "monitor_assignments": self._collect_monitor_assignments(),
@@ -2517,6 +2544,7 @@ class SettingsTab(QWidget):
             "--clamp": (self._clamping_combo,),
             "--hwdec": (self._video_hwaccel_combo,),
             "--render-debug": (self._render_debug_chk, self._render_debug_type_combo),
+            **{quality.OPTIONS[setting]: (combo,) for setting, combo in self._quality_combos.items()},
         }
         for option, widgets in needed.items():
             # An engine that says nothing about itself may well have it.

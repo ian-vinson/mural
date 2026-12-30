@@ -55,6 +55,7 @@ from dasbus.typing import Str, Bool, Double, Int, List, Dict, Variant
 
 from mural.adapters.plasma_desktop import PlasmaDesktop, can_hide_icons
 from mural.adapters.plasma_windows import PlasmaWindows, Windows
+from mural.backend import quality
 from mural.backend.discovery import DiscoveryResult, discover, find_lwe_binary
 from mural.backend.runner import RUNTIME_DIR, BackendRunner, WallpaperAssignment
 from mural.config import config as _cfg, DOWNLOAD_DIR
@@ -411,6 +412,7 @@ class MuralCoreService(IMuralCore):
             transition_mode=str(_cfg.get("transition_mode", "auto")),
             process_priority=str(_cfg.get("process_priority", "normal")),
             video_hwaccel=str(_cfg.get("video_hwaccel", "auto")),
+            quality=quality.chosen(_cfg),
             on_running_changed=self._on_engine_running_changed,
             on_screens_changed=self._on_screens_changed,
             on_wallpaper_failed=self._on_wallpaper_failed,
@@ -792,6 +794,7 @@ class MuralCoreService(IMuralCore):
                 transition_mode=str(_cfg.get("transition_mode", "auto")),
                 process_priority=str(_cfg.get("process_priority", "normal")),
                 video_hwaccel=str(_cfg.get("video_hwaccel", "auto")),
+                quality=quality.chosen(_cfg),
             )
             if binary is not None:
                 self._runner.use_engine(binary)

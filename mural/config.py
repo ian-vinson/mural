@@ -29,6 +29,8 @@ import tempfile
 from pathlib import Path
 from typing import Any
 
+from mural.backend import quality
+
 logger = logging.getLogger(__name__)
 
 CONFIG_DIR = Path("~/.config/mural").expanduser()
@@ -44,8 +46,8 @@ _DEFAULTS: dict[str, Any] = {
     "mute_audio": False,
     "pause_on_battery": True,
     "fullscreen_pause": True,
-    # Performance
-    "quality_profile": "Medium",
+    # Performance, see backend/quality.py
+    **quality.DEFAULTS,
     # Playlist
     "playlist_interval_minutes": 0,
     # The engine to use, empty to look for one

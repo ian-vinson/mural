@@ -375,10 +375,11 @@ Animation speed control:
   there is no speed control — this is an lwe limitation.
 
 Global rendering quality:
-  Anti-aliasing, shadows, reflections, and post-processing are not
-  exposed by lwe as command-line flags and cannot be configured from
-  Mural.  These require upstream lwe changes.  FPS cap and particle
-  disable are available as partial workarounds.
+  Settings → Performance has anti-aliasing, texture resolution, glow
+  and reflections, or a profile (Low to Ultra) for all of them.  They
+  mean the same as in Wallpaper Engine, and only change scenes.  They
+  need Mural's own engine; with others these settings are turned off.
+  Without them, or for more, lower the FPS limit or disable particles.
 
 ---
 
@@ -388,7 +389,6 @@ Key areas needing help:
   - Hyprland/wlroots adapter (wlr-layer-shell integration)
   - GNOME Shell extension adapter
   - XFCE X11 root window adapter
-  - lwe upstream: --msaa, --no-shadows, --no-reflections flags
   - Mural content platform backend
   - UI/UX improvements
   - Wallpaper compatibility testing

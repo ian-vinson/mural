@@ -41,6 +41,7 @@ import subprocess
 import threading
 import time
 from collections import deque
+from collections.abc import Mapping
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any, Callable
@@ -49,6 +50,7 @@ import psutil
 
 from mural.backend.control import EngineControl
 from mural.backend.features import EngineFeatures
+from mural.backend.quality import OPTIONS as QUALITY_OPTIONS
 from mural.core import options
 from mural.utils.properties import parse_properties, read_project, resolve
 
@@ -328,6 +330,7 @@ class BackendRunner:
         transition_mode: str = "auto",
         process_priority: str = "normal",
         video_hwaccel: str = "auto",
+        quality: Mapping[str, str] | None = None,
         on_running_changed: Callable[[bool], None] | None = None,
         on_screens_changed: Callable[[dict], None] | None = None,
         on_wallpaper_failed: Callable[[str, str, str], None] | None = None,
@@ -363,6 +366,7 @@ class BackendRunner:
         self._transition_mode = transition_mode
         self._process_priority = process_priority
         self._video_hwaccel = video_hwaccel
+        self._quality = dict(quality or {})
 
         self._process: subprocess.Popen[bytes] | None = None
         self._assignments: list[WallpaperAssignment] = []
@@ -1012,6 +1016,7 @@ class BackendRunner:
         transition_mode: str = "auto",
         process_priority: str = "normal",
         video_hwaccel: str = "auto",
+        quality: Mapping[str, str] | None = None,
     ) -> None:
         """Update playback settings. Restarts the engine only if it has to."""
         before = self._launch_settings()
@@ -1035,6 +1040,7 @@ class BackendRunner:
         self._transition_mode = transition_mode
         self._process_priority = process_priority
         self._video_hwaccel = video_hwaccel
+        self._quality = dict(quality or {})
         if not self.is_running():
             return
         if self._launch_settings() == before and self._has_playback():
@@ -1095,6 +1101,11 @@ class BackendRunner:
         decoder = DECODERS.get(self._video_hwaccel)
         if decoder and self.features().allows("--hwdec", decoder):
             cmd += ["--hwdec", decoder]
+
+        for setting, option in QUALITY_OPTIONS.items():
+            value = self._quality.get(setting)
+            if value and self.features().allows(option, value):
+                cmd += [option, value]
 
         # Audio
         # lwe's --volume scale is 0-128 (128 = full volume), not 0-100.
