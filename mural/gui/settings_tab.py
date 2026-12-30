@@ -71,10 +71,11 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from mural.backend import quality
+from mural.backend import quality, transitions
 from mural.backend.features import engine_problem
 from mural.backend.runner import DECODERS, RENDER_DEBUG_TYPES
 from mural.gui.automation import AutomationBox, WallpaperChooser, title_of
+from mural.gui.transition_picker import TransitionPicker, can_show_transitions
 
 _POWER_PRESETS = {
     "Gaming":  {
@@ -856,6 +857,10 @@ class SettingsTab(QWidget):
         self._disable_parallax_chk = QCheckBox("Disable parallax depth effect")
         form.addRow("Parallax:", self._disable_parallax_chk)
 
+        self._transition_picker = TransitionPicker()
+        form.addRow("Transition:", self._transition_picker)
+        self._transition_form = form
+
         self._fade_transition_chk = QCheckBox("Fade transition when switching wallpapers")
         form.addRow("Fade:", self._fade_transition_chk)
 
@@ -868,6 +873,7 @@ class SettingsTab(QWidget):
         fade_dur_row.addWidget(self._fade_duration_spin)
         fade_dur_row.addStretch()
         form.addRow("Duration:", fade_dur_row)
+        self._fade_duration_row = fade_dur_row
 
         self._transition_mode_combo = QComboBox()
         self._transition_mode_combo.addItem("Auto (detect compositor)", "auto")
@@ -2295,6 +2301,7 @@ class SettingsTab(QWidget):
         self._auto_sddm_update_chk.setChecked(s.get("auto_sddm_update", False))
         self._plasma_desktop_chk.setChecked(s.get("plasma_desktop_integration", True))
         self._fade_transition_chk.setChecked(s.get("fade_transition", True))
+        self._transition_picker.show_choice(*transitions.in_settings(s))
         self._fade_duration_spin.setValue(s.get("fade_duration_ms", 400))
         tm = s.get("transition_mode", "auto")
         tm_idx = self._transition_mode_combo.findData(tm)
@@ -2411,6 +2418,7 @@ class SettingsTab(QWidget):
             "auto_sddm_update": self._auto_sddm_update_chk.isChecked(),
             "plasma_desktop_integration": self._plasma_desktop_chk.isChecked(),
             "fade_transition": self._fade_transition_chk.isChecked(),
+            **dict(zip(("transition", "transition_ms", "transition_pool"), self._transition_picker.choice(), strict=True)),
             "fade_duration_ms": self._fade_duration_spin.value(),
             "transition_mode": self._transition_mode_combo.currentData(),
             "on_app_fullscreen": self._on_app_fullscreen_combo.currentData(),
@@ -2500,8 +2508,13 @@ class SettingsTab(QWidget):
             self._fade_transition_chk, self._fade_duration_spin, self._transition_mode_combo,
         ):
             widget.setEnabled(not gapless)
-        self._gapless_note.setVisible(gapless)
-        self._transition_note.setVisible(not gapless)
+        # The old fade and the ways to hide a gap make no sense where there's something better.
+        transitions_too = can_show_transitions(status)
+        for row in (self._fade_transition_chk, self._fade_duration_row, self._transition_mode_combo):
+            self._transition_form.setRowVisible(row, not transitions_too)
+        self._transition_form.setRowVisible(self._transition_picker, transitions_too)
+        self._transition_form.setRowVisible(self._gapless_note, gapless and not transitions_too)
+        self._transition_form.setRowVisible(self._transition_note, not gapless and not transitions_too)
 
         self._show_missing_options(status)
 

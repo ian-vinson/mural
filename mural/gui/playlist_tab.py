@@ -39,6 +39,8 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from mural.backend import transitions
+from mural.gui.transition_picker import TransitionPicker, can_show_transitions
 from mural.gui.wallpaper_card import WallpaperInfo
 
 _IMAGE_EXTS = {".jpg", ".jpeg", ".png", ".gif", ".webp", ".bmp"}
@@ -228,6 +230,13 @@ class PlaylistTab(QWidget):
         opts_row.addStretch()
         ed_layout.addLayout(opts_row)
 
+        transition_row = QHBoxLayout()
+        transition_row.addWidget(QLabel("Transition:"))
+        self._transition_picker = TransitionPicker(for_playlist=True)
+        self._transition_picker.changed.connect(self._on_transition_changed)
+        transition_row.addWidget(self._transition_picker, 1)
+        ed_layout.addLayout(transition_row)
+
         # Monitor assignments
         mon_box = QGroupBox("Assign to monitors")
         self._mon_layout = QHBoxLayout(mon_box)
@@ -412,6 +421,10 @@ class PlaylistTab(QWidget):
         self._interval_spin.setValue(int(pl.get("interval_minutes", 0)))
         self._interval_spin.blockSignals(False)
 
+        self._transition_picker.show_choice(
+            pl.get("transition", transitions.AS_IN_SETTINGS), pl.get("transition_ms", transitions.DEFAULT_MS)
+        )
+
         # Monitor checkboxes
         assigned = set(pl.get("monitor_assignments", []))
         for mon, chk in self._mon_checkboxes.items():
@@ -559,6 +572,24 @@ class PlaylistTab(QWidget):
         pl = self._get_playlist(self._selected_id)
         if pl:
             pl["interval_minutes"] = value
+
+    def _on_transition_changed(self) -> None:
+        if not self._core or not self._selected_id:
+            return
+        effect, milliseconds, _pool = self._transition_picker.choice()
+        try:
+            self._core.SetPlaylistTransition(self._selected_id, effect, milliseconds)
+        except Exception:
+            return
+        pl = self._get_playlist(self._selected_id)
+        if pl:
+            pl["transition"], pl["transition_ms"] = effect, milliseconds
+
+    def show_engine_abilities(self, status: dict) -> None:
+        """Turn off what the engine that *status* tells about can't do."""
+        able = can_show_transitions(status)
+        self._transition_picker.setEnabled(able)
+        self._transition_picker.setToolTip("" if able else "Your engine can't do this.")
 
     def _on_monitor_toggled(self, monitor: str, checked: bool) -> None:
         if not self._core or not self._selected_id:

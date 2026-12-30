@@ -44,6 +44,7 @@ class EngineFeatures:
     commands: frozenset[str] = frozenset()
     events: frozenset[str] = frozenset()
     choices: dict[str, list[str]] = field(default_factory=dict)
+    transitions: tuple[str, ...] = ()
 
     @classmethod
     def ask(cls, binary: Path) -> EngineFeatures:
@@ -60,6 +61,7 @@ class EngineFeatures:
                     str(option): [str(value) for value in values]
                     for option, values in described.get("choices", {}).items()
                 },
+                transitions=tuple(map(str, described.get("transitions", ()))),
             )
         except (ValueError, KeyError, TypeError, AttributeError):
             text = _run(binary, "--help")
@@ -108,6 +110,7 @@ class EngineFeatures:
             "commands": sorted(self.commands),
             "events": sorted(self.events),
             "choices": self.choices,
+            "transitions": list(self.transitions),
         }
 
 

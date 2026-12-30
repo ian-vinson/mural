@@ -40,7 +40,7 @@ import sys
 import threading
 import time
 from pathlib import Path
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterable, Sequence
 from typing import Any
 
 # GLib must be imported before dasbus touches the event loop.
@@ -55,7 +55,7 @@ from dasbus.typing import Str, Bool, Double, Int, List, Dict, Variant
 
 from mural.adapters.plasma_desktop import PlasmaDesktop, can_hide_icons
 from mural.adapters.plasma_windows import PlasmaWindows, Windows
-from mural.backend import quality
+from mural.backend import quality, transitions
 from mural.backend.discovery import DiscoveryResult, discover, find_lwe_binary
 from mural.backend.runner import RUNTIME_DIR, BackendRunner, WallpaperAssignment
 from mural.config import config as _cfg, DOWNLOAD_DIR
@@ -229,6 +229,10 @@ class IMuralCore:
         """Set per-playlist rotation interval (0 = use global setting)."""
         ...
 
+    def SetPlaylistTransition(self, playlist_id: Str, effect: Str, milliseconds: int) -> Bool:
+        """Set how the wallpapers of playlist *playlist_id* change (empty = as in the settings)."""
+        ...
+
     def SetItemDuration(self, playlist_id: Str, index: int, minutes: int) -> Bool:
         """Set per-item duration override for item at *index* (0 = playlist default)."""
         ...
@@ -346,6 +350,7 @@ class MuralCoreService(IMuralCore):
         self._tick_timer_id: int | None = None
         self._playlist_last_tick: dict[str, float] = {}      # playlist_id → epoch
         self._playlist_next_interval: dict[str, int] = {}    # playlist_id → effective minutes
+        self._playlist_went_on: dict[str, str] = {}          # playlist_id → path it went on to
 
         # Pause state: multiple reasons can suspend lwe simultaneously.
         # lwe only runs when this set is empty.
@@ -417,6 +422,7 @@ class MuralCoreService(IMuralCore):
             on_screens_changed=self._on_screens_changed,
             on_wallpaper_failed=self._on_wallpaper_failed,
             on_shortcut=self._on_shortcut,
+            transition_for=self._transition_for,
         )
 
     # ------------------------------------------------------------------
@@ -941,6 +947,29 @@ class MuralCoreService(IMuralCore):
         self._playlists.save()
         self._update_tick_timer()
         return True
+
+    def SetPlaylistTransition(self, playlist_id: str, effect: str, milliseconds: int) -> bool:  # type: ignore[override]
+        pl = self._playlists.get(playlist_id)
+        if not pl or not transitions.is_known(effect):
+            return False
+        pl.transition = effect
+        pl.transition_ms = transitions.limited(milliseconds)
+        self._playlists.save()
+        return True
+
+    def _transition_for(self, monitor: str, path: str, able: Sequence[str]) -> dict[str, Any] | None:
+        """How the wallpaper at *path* appears on *monitor*, with one of the effects in *able*."""
+        effect, milliseconds, pool = transitions.in_settings(_cfg)
+        for pl in self._playlists.all():
+            rules = any(r.then == "playlist" and r.target == pl.id for r in self._active_rules)
+            if (
+                pl.transition != transitions.AS_IN_SETTINGS
+                and self._playlist_went_on.get(pl.id) == path
+                and (monitor in pl.monitor_assignments or rules)
+            ):
+                effect, milliseconds = pl.transition, pl.transition_ms
+                break
+        return transitions.pick(effect, milliseconds, pool, able)
 
     # ------------------------------------------------------------------
     # Internal helpers
@@ -1944,6 +1973,7 @@ class MuralCoreService(IMuralCore):
             # Record effective duration for next tick interval.
             eff_next = item_dur if item_dur > 0 else effective_minutes
             self._playlist_next_interval[pl.id] = eff_next
+            self._playlist_went_on[pl.id] = wp_path
             self._playlists.save()
 
             for monitor in pl.monitor_assignments:

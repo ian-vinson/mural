@@ -55,6 +55,7 @@ WALLPAPER PLAYBACK
 - Transition mode: Auto (detects KDE/non-KDE) / Sequential / Overlap
 - Fade overlay transition: configurable duration, fires at peak black
 - Changes wallpapers without a gap when the engine has a control socket (no fade needed)
+- 27 transitions between wallpapers with Mural's own engine, one of them or random ones, 0.1 to 3 seconds
 - KDE Plasma on Wayland: icons, widgets and the right-click menu stay usable in front of the wallpaper
 - XDG_SESSION_TYPE auto-inference for Wayland/X11
 
@@ -81,6 +82,7 @@ PLAYLIST SYSTEM
 - Import entire folders of images with count confirmation
 - Per-playlist shuffle mode (⇌ indicator)
 - Per-playlist rotation interval (overrides global setting)
+- Per-playlist transition (as in Settings, none, random or one of 27)
 - Per-wallpaper duration override with spinbox
 - Drag-and-drop reorder within playlist
 - Right-click context menu: Remove, Move to top, Move to bottom

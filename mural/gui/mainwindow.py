@@ -1370,6 +1370,7 @@ class MainWindow(QMainWindow):
     def _show_status(self, status: dict) -> None:
         """Show changes that happened outside this window."""
         self._settings_tab.show_engine_abilities(status)
+        self._playlist_tab.show_engine_abilities(status)
         # A service from before an update may not know these.
         for action, key, able in (
             (self.stop_action, "stopped_by_user", "stopped_by_user" in status),

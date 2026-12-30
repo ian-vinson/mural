@@ -10,6 +10,7 @@ from __future__ import annotations
 import configparser
 import json
 import os
+from types import SimpleNamespace
 
 import pytest
 
@@ -166,6 +167,7 @@ def test_menu_entries_show_and_change_what_the_service_says():
         def __init__(self):
             self.stop_action, self.mute_action, self.icons_action = (QAction(checkable=True) for _ in range(3))
             self._settings_tab = SettingsTab()
+            self._playlist_tab = SimpleNamespace(show_engine_abilities=lambda _status: None)
             self._known_monitors, self._shown_problem = [], ""
             self._core = type("Core", (), {"SetMuted": lambda _self, on: calls.append(on)})()
 

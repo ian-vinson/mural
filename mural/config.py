@@ -29,7 +29,7 @@ import tempfile
 from pathlib import Path
 from typing import Any
 
-from mural.backend import quality
+from mural.backend import quality, transitions
 
 logger = logging.getLogger(__name__)
 
@@ -48,6 +48,9 @@ _DEFAULTS: dict[str, Any] = {
     "fullscreen_pause": True,
     # Performance, see backend/quality.py
     **quality.DEFAULTS,
+    # How wallpapers change, see backend/transitions.py. "transition" has no default, because it depends on the old fade
+    "transition_ms": transitions.DEFAULT_MS,
+    "transition_pool": [],
     # Playlist
     "playlist_interval_minutes": 0,
     # The engine to use, empty to look for one

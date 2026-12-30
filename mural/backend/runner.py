@@ -41,7 +41,7 @@ import subprocess
 import threading
 import time
 from collections import deque
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any, Callable
@@ -55,6 +55,9 @@ from mural.core import options
 from mural.utils.properties import parse_properties, read_project, resolve
 
 logger = logging.getLogger(__name__)
+
+# Monitor, wallpaper and the effects the engine has. Answers with what to ask the engine for
+TransitionChooser = Callable[[str, str, Sequence[str]], "dict[str, Any] | None"]
 
 _LWE_PROCESS_NAME = "linux-wallpaperengine"
 _SIGTERM_TIMEOUT = 3.0  # seconds to wait after SIGTERM before SIGKILL
@@ -335,11 +338,13 @@ class BackendRunner:
         on_screens_changed: Callable[[dict], None] | None = None,
         on_wallpaper_failed: Callable[[str, str, str], None] | None = None,
         on_shortcut: Callable[[str, str], None] | None = None,
+        transition_for: TransitionChooser | None = None,
     ) -> None:
         self._on_running_changed = on_running_changed
         self._on_screens_changed = on_screens_changed
         self._on_wallpaper_failed = on_wallpaper_failed
         self._on_shortcut = on_shortcut
+        self._transition_for = transition_for
         self._binary = Path(binary_path)
         self._assets = Path(assets_path) if assets_path else None
         self._on_unexpected_exit = on_unexpected_exit
@@ -629,6 +634,11 @@ class BackendRunner:
                     {"display": wanted.display} if self._has_display()
                     else {"scaling": wanted.display.get("scaling", "default")}
                 )
+                able = self.features().transitions
+                if old and able and self._transition_for:
+                    transition = self._transition_for(assignment.monitor, assignment.wallpaper, able)
+                    if transition:
+                        how["transition"] = transition
                 answer = self._control.request(
                     "set-wallpaper",
                     timeout=_LOAD_TIMEOUT,

@@ -20,6 +20,8 @@ import uuid
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from mural.backend import transitions
+
 logger = logging.getLogger(__name__)
 
 PLAYLISTS_FILE = Path("~/.config/mural/playlists.json").expanduser()
@@ -38,6 +40,8 @@ class Playlist:
         interval_minutes: Rotation interval override; 0 = use global setting.
         monitor_assignments: Monitor output names this playlist controls.
         current_index: Index of the last-shown wallpaper (0-based).
+        transition: How the wallpapers change, empty for the one in the settings.
+        transition_ms: How long that takes, if it has its own.
     """
 
     id: str
@@ -49,6 +53,8 @@ class Playlist:
     interval_minutes: int = 0
     monitor_assignments: list[str] = field(default_factory=list)
     current_index: int = 0
+    transition: str = transitions.AS_IN_SETTINGS
+    transition_ms: int = transitions.DEFAULT_MS
 
     # ------------------------------------------------------------------
     # Serialisation
@@ -66,6 +72,8 @@ class Playlist:
             "interval_minutes": self.interval_minutes,
             "monitor_assignments": self.monitor_assignments,
             "current_index": self.current_index,
+            "transition": self.transition,
+            "transition_ms": self.transition_ms,
         }
 
     @classmethod
@@ -85,6 +93,8 @@ class Playlist:
             interval_minutes=int(d.get("interval_minutes", 0)),
             monitor_assignments=d.get("monitor_assignments", []),
             current_index=int(d.get("current_index", 0)),
+            transition=d["transition"] if transitions.is_known(d.get("transition")) else transitions.AS_IN_SETTINGS,
+            transition_ms=transitions.limited(d.get("transition_ms", transitions.DEFAULT_MS)),
         )
 
     # ------------------------------------------------------------------
