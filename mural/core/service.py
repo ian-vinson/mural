@@ -31,6 +31,7 @@ Start without systemd (for development):
 """
 
 import argparse
+import datetime
 import json
 import logging
 import os
@@ -39,7 +40,7 @@ import sys
 import threading
 import time
 from pathlib import Path
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from typing import Any
 
 # GLib must be imported before dasbus touches the event loop.
@@ -57,7 +58,8 @@ from mural.adapters.plasma_windows import PlasmaWindows, Windows
 from mural.backend.discovery import DiscoveryResult, discover, find_lwe_binary
 from mural.backend.runner import RUNTIME_DIR, BackendRunner, WallpaperAssignment
 from mural.config import config as _cfg, DOWNLOAD_DIR
-from mural.core import wallpapers
+from mural.core import automation, wallpapers
+from mural.core.automation import Rule, RuleStore, Watch
 from mural.core.library import LibraryState, extra_folders
 from mural.core import options
 from mural.core.playlist import PlaylistStore
@@ -72,6 +74,7 @@ DBUS_OBJECT_PATH = "/com/mural/Core"
 
 # How often to look for monitors while the engine should run but doesn't.
 _MONITOR_RETRY_SECONDS = 5
+_AUTOMATION_SECONDS = 3
 
 
 # ---------------------------------------------------------------------------
@@ -229,6 +232,18 @@ class IMuralCore:
         """Return ``"paused:<appname>"`` or ``"running"``."""
         ...
 
+    def GetRules(self) -> Str:
+        """The automation rules as JSON, see ``mural/core/automation.py``."""
+        ...
+
+    def SetRules(self, rules: Str) -> Bool:
+        """Replace all rules. ``False`` if one makes no sense; then nothing changes."""
+        ...
+
+    def GetActiveRules(self) -> List[Str]:
+        """Ids of the rules that hold now."""
+        ...
+
     def GetScheduleStatus(self) -> Str:
         """Return the name of the currently active time-of-day slot, or ``"none"``."""
         ...
@@ -327,6 +342,10 @@ class MuralCoreService(IMuralCore):
         self._battery_timer_id: int | None = None
         self._app_timer_id: int | None = None
 
+        # Automation
+        self._init_automation()
+        self._rules.load()
+
         # Time-of-day schedule state
         self._schedule_timer_id: int | None = None
         self._schedule_last_slot: str = ""
@@ -403,7 +422,11 @@ class MuralCoreService(IMuralCore):
         self._check_app_rule_pause(initial=True)
 
         self._start_plasma_desktop()
+        # Before the engine starts, so that nothing else is seen first.
+        self._login_pending = automation.is_new_session(RUNTIME_DIR)
+        self._check_automation(initial=True)
         self._apply_all()
+        self._update_automation_timer()
         GLib.timeout_add_seconds(_MONITOR_RETRY_SECONDS, self._retry_without_monitors)
         self._update_tick_timer()
 
@@ -423,6 +446,9 @@ class MuralCoreService(IMuralCore):
             GLib.source_remove(self._app_timer_id)
             self._app_timer_id = None
         self._stop_schedule_timer()
+        if self._automation_timer_id is not None:
+            GLib.source_remove(self._automation_timer_id)
+            self._automation_timer_id = None
         if self._mpris_timer_id is not None:
             GLib.source_remove(self._mpris_timer_id)
             self._mpris_timer_id = None
@@ -455,6 +481,7 @@ class MuralCoreService(IMuralCore):
             logger.error("SetWallpaper: path does not exist: %s", path)
             return False
 
+        self._release([monitor])
         self._monitor_manager.assign_wallpaper(monitor, path)
         self._choose_scaling(monitor, path, scaling)
         return self._apply_and_match(path, [monitor])
@@ -488,6 +515,7 @@ class MuralCoreService(IMuralCore):
         logger.info("SetWallpaperOn(%r, %r)", monitors, path)
         if not self._runner or not monitors or not path or not Path(path).exists():
             return False
+        self._release(monitors)
         for monitor in monitors:
             self._assign(monitor, path)
         return self._apply_and_match(path, monitors)
@@ -498,6 +526,7 @@ class MuralCoreService(IMuralCore):
         if not self._runner or not path or source == target:
             return False
         options.copy_to_monitor(path, source, target)
+        self._release([target])
         self._assign(target, path)
         return self._apply_and_match(path, [target])
 
@@ -514,6 +543,7 @@ class MuralCoreService(IMuralCore):
         ]
         for path, monitor, chosen in moves:
             options.save(path, monitor, chosen)
+        self._release([first, second])
         self._assign(first, on_second)
         self._assign(second, on_first)
 
@@ -542,7 +572,8 @@ class MuralCoreService(IMuralCore):
         ):
             return False
         scaling = options.load(path, monitor).display.get("scaling", "default")
-        if assignment.scaling != scaling:
+        # Of a temporary wallpaper nothing is saved here.
+        if assignment.scaling != scaling and monitor not in self._monitor_manager.temporary:
             self._monitor_manager.assign_scaling(monitor, scaling)
         for shown in self._monitor_manager.active_assignments():
             if shown.monitor_name == monitor:
@@ -936,7 +967,9 @@ class MuralCoreService(IMuralCore):
         """Called from the runner's threads. Don't try the broken one again after a reboot."""
         def _restore() -> bool:
             assignment = self._monitor_manager.get_assignment(monitor)
-            if assignment is not None and assignment.wallpaper == failed:
+            if self._monitor_manager.temporary.get(monitor) == failed:
+                self._release([monitor])
+            elif assignment is not None and assignment.wallpaper == failed:
                 self._monitor_manager.assign_wallpaper(monitor, kept)
             return False
 
@@ -1562,7 +1595,6 @@ class MuralCoreService(IMuralCore):
 
     def _check_schedule_now(self, initial: bool = False) -> None:
         """Determine the currently active time slot and apply it if it changed."""
-        import datetime
         if not bool(_cfg.get("time_schedule_enabled", False)):
             return
         schedule = _cfg.get("time_schedule", [])
@@ -1625,6 +1657,173 @@ class MuralCoreService(IMuralCore):
                 self._apply_all()
 
     # ------------------------------------------------------------------
+    # Automation
+    # ------------------------------------------------------------------
+
+    def _init_automation(self) -> None:
+        self._rules = RuleStore()
+        self._watch = Watch()
+        self._active_rules: list[Rule] = []
+        # Rule and monitor where somebody chose something else meanwhile.
+        self._released: set[tuple[str, str]] = set()
+        self._rule_playlist: dict[str, str] = {}  # rule → what its playlist shows
+        self._login_pending = False
+        self._automation_timer_id: int | None = None
+
+    def GetRules(self) -> str:  # type: ignore[override]
+        return json.dumps([rule.to_json() for rule in self._rules.rules])
+
+    def SetRules(self, rules: str) -> bool:  # type: ignore[override]
+        try:
+            ok = self._rules.replace(json.loads(rules))
+        except ValueError:
+            ok = False
+        if not ok:
+            logger.warning("SetRules: refused")
+            return False
+        # A changed rule starts afresh.
+        self._active_rules = [rule for rule in self._active_rules if rule in self._rules.rules]
+        self._forget_ended()
+        self._check_automation()
+        self._update_automation_timer()
+        return True
+
+    def GetActiveRules(self) -> list[str]:  # type: ignore[override]
+        return [rule.id for rule in self._active_rules]
+
+    def _update_automation_timer(self) -> None:
+        wanted = any(rule.enabled for rule in self._rules.rules)
+        if wanted and self._automation_timer_id is None:
+            self._automation_timer_id = GLib.timeout_add_seconds(
+                _AUTOMATION_SECONDS, self._on_automation_tick
+            )
+        elif not wanted and self._automation_timer_id is not None:
+            GLib.source_remove(self._automation_timer_id)
+            self._automation_timer_id = None
+
+    def _on_automation_tick(self) -> bool:
+        try:
+            self._check_automation()
+        except Exception:
+            logger.exception("Automation failed")
+        return True  # keep checking
+
+    def _check_automation(self, initial: bool = False) -> None:
+        """Do what the rules say now. With *initial*, the engine isn't started yet."""
+        monitors = self.GetMonitors()
+        if not monitors:
+            return  # asked again later
+        before = {m: self._shown_on(m) for m in monitors}
+        self._do_once()
+
+        wanted = {rule.when for rule in self._rules.rules if rule.enabled}
+        active = self._watch.holding(
+            self._rules.rules,
+            automation.running_apps() if "app" in wanted else (),
+            automation.playing_apps() if "audio" in wanted else (),
+            time.monotonic(),
+        )
+        if active != self._active_rules:
+            for rule in active:
+                if rule not in self._active_rules:
+                    logger.info("Rule begins: %s %s → %s", rule.when, rule.app, rule.then)
+            for rule in self._active_rules:
+                if rule not in active:
+                    logger.info("Rule is over: %s %s → %s", rule.when, rule.app, rule.then)
+            self._active_rules = active
+            self._forget_ended()
+            self._update_tick_timer()
+        self._show_active_rules()
+
+        changed = [m for m in monitors if self._shown_on(m) != before[m]]
+        if changed and not initial:
+            self._apply_and_match(self._shown_on(changed[0]), changed)
+        pause = any(rule.then == "pause" for rule in active)
+        if not initial:
+            self._set_pause("rule", pause, "pause")
+        elif pause:
+            self._pause_reasons.add("rule")
+
+    def _forget_ended(self) -> None:
+        ids = {rule.id for rule in self._active_rules}
+        self._released = {pair for pair in self._released if pair[0] in ids}
+        self._rule_playlist = {k: v for k, v in self._rule_playlist.items() if k in ids}
+
+    def _show_active_rules(self) -> None:
+        """Show what the active rules want instead of the saved wallpapers."""
+        shown: dict[str, str] = {}
+        taken: set[str] = set()
+        for rule in self._active_rules:
+            if rule.then == "pause":
+                continue
+            for monitor, path in self._wanted_by(rule).items():
+                if monitor in taken or not Path(path).exists():
+                    continue
+                taken.add(monitor)
+                if (rule.id, monitor) not in self._released:
+                    shown[monitor] = path
+        self._monitor_manager.show_temporarily(shown)
+
+    def _wanted_by(self, rule: Rule) -> dict[str, str]:
+        """Which wallpaper *rule* wants on which monitor."""
+        if rule.then == "profile":
+            profile = self._profile_store.get(rule.target)
+            return dict(profile.assignments) if profile else {}
+        path = rule.target
+        if rule.then == "playlist":
+            if rule.id not in self._rule_playlist:
+                self._rule_playlist[rule.id] = self._begin_playlist(rule.target)
+            path = self._rule_playlist[rule.id]
+        return {m: path for m in rule.monitors or self.GetMonitors()} if path else {}
+
+    def _begin_playlist(self, playlist_id: str) -> str:
+        """The wallpaper a playlist shows at first; its time starts now."""
+        playlist = self._playlists.get(playlist_id)
+        path = playlist.current_wallpaper() if playlist else None
+        if not path:
+            logger.warning("Automation: playlist %s is gone or empty", playlist_id)
+            return ""
+        self._playlist_last_tick[playlist_id] = time.time()
+        return path
+
+    def _do_once(self) -> None:
+        """Do what is due at login or on this day of the week."""
+        today = datetime.date.today()
+        due = self._rules.for_login() if self._login_pending else []
+        self._login_pending = False
+        for_today = self._rules.for_today(today)
+        due = [rule for rule in self._rules.rules if rule in due or rule in for_today]
+        # The first in the list counts most, so it comes last.
+        for rule in reversed(due):
+            logger.info("Rule for %s → %s", rule.when, rule.then)
+            wanted = {m: p for m, p in self._wanted_by(rule).items() if Path(p).exists()}
+            # Another playlist would soon change it again.
+            for playlist in self._playlists.all():
+                playlist.monitor_assignments = [
+                    m for m in playlist.monitor_assignments if m not in wanted
+                ]
+            playlist = self._playlists.get(rule.target) if rule.then == "playlist" else None
+            if playlist:
+                playlist.monitor_assignments += list(wanted)
+            self._playlists.save()
+            self._rule_playlist.pop(rule.id, None)
+            for monitor, path in wanted.items():
+                self._monitor_manager.assign_wallpaper(monitor, path)
+                self._monitor_manager.assign_scaling(monitor, options.scaling(path, monitor))
+        if for_today:
+            self._rules.set_done(for_today, today)
+        if due:
+            self._update_tick_timer()
+
+    def _release(self, monitors: Iterable[str]) -> None:
+        """Somebody chose a wallpaper: that counts more than the rules that hold now."""
+        monitors = set(monitors)
+        self._released |= {(rule.id, m) for rule in self._active_rules for m in monitors}
+        self._monitor_manager.show_temporarily(
+            {m: p for m, p in self._monitor_manager.temporary.items() if m not in monitors}
+        )
+
+    # ------------------------------------------------------------------
     # Playlist tick timer
     # ------------------------------------------------------------------
 
@@ -1634,7 +1833,8 @@ class MuralCoreService(IMuralCore):
         if global_interval > 0:
             return True
         for pl in self._playlists.all():
-            if pl.interval_minutes > 0 and pl.monitor_assignments and pl.wallpaper_paths:
+            used = pl.monitor_assignments or any(r.target == pl.id for r in self._active_rules)
+            if pl.interval_minutes > 0 and used and pl.wallpaper_paths:
                 return True
         return False
 
@@ -1660,7 +1860,8 @@ class MuralCoreService(IMuralCore):
         applied_any = False
 
         for pl in self._playlists.all():
-            if not pl.monitor_assignments or not pl.wallpaper_paths:
+            rules = [r for r in self._active_rules if r.then == "playlist" and r.target == pl.id]
+            if not (pl.monitor_assignments or rules) or not pl.wallpaper_paths:
                 continue
 
             effective_minutes = pl.interval_minutes or global_interval
@@ -1687,6 +1888,8 @@ class MuralCoreService(IMuralCore):
             for monitor in pl.monitor_assignments:
                 self._monitor_manager.assign_wallpaper(monitor, wp_path)
                 logger.info("Playlist %r → %s: %s", pl.name, monitor, Path(wp_path).name)
+            self._rule_playlist.update({rule.id: wp_path for rule in rules})
+            self._show_active_rules()
 
             applied_any = True
 
@@ -1729,6 +1932,7 @@ class MuralCoreService(IMuralCore):
         if not profile:
             logger.warning("LoadProfile: profile %s not found", profile_id[:8])
             return False
+        self._release(profile.assignments)
         for monitor, path in profile.assignments.items():
             if Path(path).exists():
                 self._monitor_manager.assign_wallpaper(monitor, path)

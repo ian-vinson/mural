@@ -118,6 +118,11 @@ class Playlist:
         self.current_index = (self.current_index + 1) % len(valid)
         return valid[self.current_index]
 
+    def current_wallpaper(self) -> str | None:
+        """The wallpaper shown last, or at first, without going on."""
+        valid = [p for p in self.wallpaper_paths if Path(p).exists()]
+        return valid[self.current_index % len(valid)] if valid else None
+
     def next_wallpaper(self) -> str | None:
         """Advance and return the next valid wallpaper path (ignores per-item duration)."""
         path, _ = self.next_item()

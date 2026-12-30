@@ -372,6 +372,7 @@ class MonitorManager:
         config_path: Path | None = None,
     ) -> None:
         self._session = session
+        self._temporary: dict[str, str] = {}
         self._desktop = desktop
         self._config_path = config_path or _MONITORS_JSON
         self._monitors: list[Monitor] = []
@@ -536,12 +537,29 @@ class MonitorManager:
         return new
 
     def active_assignments(self) -> list[MonitorAssignment]:
-        """Return enabled assignments that have a wallpaper set."""
-        return [
-            a for a in self._assignments.values()
-            if a.enabled and a.wallpaper
-        ]
+        """Return enabled assignments that have a wallpaper set.
+
+        Temporary wallpapers take the place of the saved ones.
+        """
+        names = [*self._assignments, *(n for n in self._temporary if n not in self._assignments)]
+        found = [a for name in names if (a := self.get_assignment(name))]
+        return [a for a in found if a.enabled and a.wallpaper]
+
+    @property
+    def temporary(self) -> dict[str, str]:
+        """Wallpapers shown for now, by monitor. They are never saved."""
+        return dict(self._temporary)
+
+    def show_temporarily(self, wallpapers: dict[str, str]) -> None:
+        """Show *wallpapers* instead of the saved ones, until this is called again."""
+        self._temporary = dict(wallpapers)
 
     def get_assignment(self, monitor_name: str) -> MonitorAssignment | None:
-        """Return the assignment for *monitor_name*, or ``None``."""
-        return self._assignments.get(monitor_name)
+        """Return what is shown on *monitor_name*, or ``None``."""
+        saved = self._assignments.get(monitor_name)
+        wallpaper = self._temporary.get(monitor_name)
+        if not wallpaper or (saved and not saved.enabled):
+            return saved
+        return MonitorAssignment(
+            monitor_name, wallpaper, scaling=options.scaling(wallpaper, monitor_name)
+        )

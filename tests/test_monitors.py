@@ -58,6 +58,7 @@ class Service(MuralCoreService):
         self._monitor_manager._monitors = []
         self._playlists = PlaylistStore()
         self._runner = BackendRunner(binary_path=engine.binary, on_running_changed=lambda _running: None)
+        self._init_automation()
         self._enabled, self._pause_reasons, self._plasma_desktop = True, set(), None
 
     def shown(self):

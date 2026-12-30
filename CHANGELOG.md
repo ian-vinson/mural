@@ -23,6 +23,8 @@ All notable changes to Mural are documented here.
 - Your own presets: save all options of a wallpaper under a name and load them on any monitor.
 - Showing a wallpaper on several monitors at once, mirrored on some of them if you like.
 - Copying or swapping what two monitors show, with options.
+- Automation, in Settings: show a wallpaper, playlist or profile, or pause, while an app runs or plays sound, and
+  change it at login or on days of the week.
 - CI: tests, ruff and a package build.
 
 ### Changed

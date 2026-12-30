@@ -73,6 +73,7 @@ from PySide6.QtWidgets import (
 
 from mural.backend.features import engine_problem
 from mural.backend.runner import DECODERS, RENDER_DEBUG_TYPES
+from mural.gui.automation import AutomationBox
 
 _POWER_PRESETS = {
     "Gaming":  {
@@ -396,6 +397,8 @@ class SettingsTab(QWidget):
         layout.addWidget(self._build_screensaver_section())
         layout.addWidget(self._build_activities_section())
         layout.addWidget(self._build_linux_integration_section())
+        self._automation = AutomationBox(self._core)
+        layout.addWidget(self._automation)
         layout.addWidget(self._build_app_rules_section())
         layout.addWidget(self._build_library_section())
         layout.addWidget(self._build_autostart_section())
@@ -2647,6 +2650,7 @@ class SettingsTab(QWidget):
             proxy: A dasbus proxy for ``com.mural.Core``.
         """
         self._core = proxy
+        self._automation.set_core(proxy)
         self._refresh_monitors()
         self._refresh_service_status()
         self._refresh_playlist_status()
