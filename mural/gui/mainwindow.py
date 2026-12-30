@@ -52,7 +52,6 @@ from __future__ import annotations
 import json
 import logging
 import subprocess
-import threading
 from pathlib import Path
 from collections.abc import Callable
 from typing import Any, ClassVar
@@ -86,6 +85,7 @@ from mural.gui.fade_overlay import FadeOverlay
 from mural.gui.library_tab import LibraryTab
 from mural.gui.monitors_dialog import MonitorsDialog
 from mural.gui.options_panel import OptionsPanel, PositionPreview
+from mural.gui.preview_run import PreviewRun
 from mural.gui.platform_tab import PlatformTab
 from mural.gui.playlist_tab import PlaylistTab
 from mural.gui.settings_tab import SettingsTab
@@ -97,25 +97,6 @@ _PREVIEW_MIN_W = 320
 _PREVIEW_MAX_W = 460
 _WIN_MIN_W     = 1100
 _WIN_MIN_H     = 680
-
-_SUPPRESS_PREVIEW_STDERR = {
-    "GLFW error 65548",
-    "The platform does not support setting the window position",
-    "Failed to initialize GLEW",
-}
-
-
-def _drain_preview_stderr(proc: "subprocess.Popen[bytes]") -> None:
-    """Read stderr from a preview lwe process, dropping suppressed lines."""
-    import logging as _log
-    _logger = _log.getLogger(__name__)
-    try:
-        for raw in proc.stderr:  # type: ignore[union-attr]
-            line = raw.decode("utf-8", errors="replace").strip()
-            if line and not any(w in line for w in _SUPPRESS_PREVIEW_STDERR):
-                _logger.debug("preview lwe: %s", line)
-    except Exception:
-        pass
 
 
 # ---------------------------------------------------------------------------
@@ -177,7 +158,7 @@ class _PreviewPanel(QWidget):
         self._engine: dict[str, Any] = {}
         # The real size of a wallpaper is only known once the engine has shown it.
         self._picture_sizes: dict[str, QSize] = {}
-        self._preview_proc: subprocess.Popen | None = None
+        self._preview_run: PreviewRun | None = None
 
         self.setMinimumWidth(_PREVIEW_MIN_W)
         self.setMaximumWidth(_PREVIEW_MAX_W)
@@ -363,7 +344,7 @@ class _PreviewPanel(QWidget):
             info: The selected :class:`~mural.gui.wallpaper_card.WallpaperInfo`.
         """
         self._current_info = info
-        self._kill_preview()
+        self.stop_preview()
 
         self._position.show_picture(info.thumbnail_path)
 
@@ -530,38 +511,46 @@ class _PreviewPanel(QWidget):
         self._compat_label.hide()
         self._options.hide()
 
-    def _kill_preview(self) -> None:
-        """Terminate a running lwe preview process, if any."""
-        if self._preview_proc and self._preview_proc.poll() is None:
-            try:
-                self._preview_proc.kill()
-            except OSError:
-                pass
-        self._preview_proc = None
+    def stop_preview(self) -> None:
+        """Close the preview window, if there is one."""
+        run, self._preview_run = self._preview_run, None
+        if run:
+            run.stop()
+        self._show_preview_button()
+
+    def _show_preview_button(self) -> None:
+        self._preview_btn.setText("■ Stop" if self._preview_run else "▶ Preview")
 
     def _on_preview_clicked(self) -> None:
-        """Launch lwe in windowed mode to preview the selected wallpaper."""
+        """Show the selected wallpaper in a window, or close that window."""
+        if self._preview_run:
+            self.stop_preview()
+            return
         if not self._current_info:
             return
-        self._kill_preview()
         from mural.backend.discovery import find_lwe_binary
         binary = find_lwe_binary()
         if not binary:
             QMessageBox.warning(self, "Not Found",
                                 "linux-wallpaperengine binary not found.")
             return
+        window = ["--window", "0x0x1280x720"]
+        if "--window-title" in self._engine.get("options", ()):
+            window.append(f"--window-title={self._current_info.name or 'Untitled'}")
         try:
-            self._preview_proc = subprocess.Popen(
-                [str(binary), "--window", "0x0x1280x720", *self._preview_arguments()],
-                stderr=subprocess.PIPE,
-            )
-            threading.Thread(
-                target=_drain_preview_stderr,
-                args=(self._preview_proc,),
-                daemon=True,
-            ).start()
+            run = PreviewRun([str(binary), *window, *self._preview_arguments()])
         except OSError as exc:
             QMessageBox.critical(self, "Preview Error", str(exc))
+            return
+        self._preview_run = run
+        run.ended.connect(self._on_preview_ended)
+        self._show_preview_button()
+
+    def _on_preview_ended(self) -> None:
+        # The one before may only be heard of after the next has started.
+        if self.sender() is self._preview_run:
+            self._preview_run = None
+            self._show_preview_button()
 
     def _preview_arguments(self) -> list[str]:
         """The wallpaper, with the options chosen for this monitor."""
@@ -573,11 +562,6 @@ class _PreviewPanel(QWidget):
             *(word for key, value in properties.items() for word in ("--set-property", f"{key}={value}")),
             project.path,
         ]
-
-    def closeEvent(self, event) -> None:  # type: ignore[override]
-        """Kill preview process on panel destruction."""
-        self._kill_preview()
-        super().closeEvent(event)
 
     def _refresh_monitor_list(self) -> None:
         """Re-populate the monitor combo from the Core Service."""
@@ -798,7 +782,7 @@ class _PreviewPanel(QWidget):
 
     def _apply(self, change: Callable[[], bool], path: str) -> None:
         """Do *change*, behind a fade if there would be a gap, and say if it failed."""
-        self._kill_preview()
+        self.stop_preview()
 
         from mural.gui.settings_tab import _load_settings as _ls
         _st = _ls()
@@ -1431,6 +1415,7 @@ class MainWindow(QMainWindow):
 
     def closeEvent(self, event) -> None:  # type: ignore[override]
         """Hide to tray instead of quitting when a tray icon is present."""
+        self._preview.stop_preview()
         from PySide6.QtWidgets import QApplication  # noqa: PLC0415
         app = QApplication.instance()
         if app and hasattr(app, "tray") and app.tray.isVisible():  # type: ignore[attr-defined]
