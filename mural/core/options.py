@@ -162,6 +162,11 @@ def is_customised(wallpaper: str) -> bool:
     return any(item.display or item.properties for item in map(WallpaperOptions.from_json, entries))
 
 
+def copy_to_monitor(wallpaper: str, source: str, target: str) -> None:
+    """Use the options of *wallpaper* on monitor *source* on *target* too."""
+    save(wallpaper, target, load(wallpaper, source))
+
+
 # ---------------------------------------------------------------------------
 # The user's own presets
 # ---------------------------------------------------------------------------

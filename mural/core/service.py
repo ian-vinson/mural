@@ -96,6 +96,18 @@ class IMuralCore:
         ``False`` if another wallpaper is there, so there's nothing to do."""
         ...
 
+    def SetWallpaperOn(self, monitors: List[Str], path: Str) -> Bool:
+        """Show *path* on all *monitors* at once, with the options saved for each."""
+        ...
+
+    def CopyMonitor(self, source: Str, target: Str) -> Bool:
+        """Show on *target* what *source* shows, with the same options."""
+        ...
+
+    def SwapMonitors(self, first: Str, second: Str) -> Bool:
+        """Exchange the wallpapers of two monitors, with their options and playlists."""
+        ...
+
     def GetPictureSize(self, monitor: Str) -> List[Int]:
         """Width and height of the wallpaper's own picture on *monitor*, or
         an empty list if the engine doesn't know."""
@@ -445,6 +457,10 @@ class MuralCoreService(IMuralCore):
 
         self._monitor_manager.assign_wallpaper(monitor, path)
         self._choose_scaling(monitor, path, scaling)
+        return self._apply_and_match(path, [monitor])
+
+    def _apply_and_match(self, path: str, monitors: list[str]) -> bool:
+        """Show the assignments, and match other colours to *path*, new on *monitors*."""
         result = self._apply_all()
         if result:
             pywal_source = str(_cfg.get("pywal_source", "disabled"))
@@ -452,11 +468,61 @@ class MuralCoreService(IMuralCore):
                 self._run_pywal_async(path)
             elif pywal_source == "primary":
                 primary = self._monitor_manager.primary_monitor()
-                if primary is None or monitor == primary.name:
+                if primary is None or primary.name in monitors:
                     self._run_pywal_async(path)
             if bool(_cfg.get("openrgb_sync", False)):
                 self._run_openrgb_async(path)
         return result
+
+    def _assign(self, monitor: str, path: str) -> None:
+        self._monitor_manager.assign_wallpaper(monitor, path)
+        self._monitor_manager.assign_scaling(
+            monitor, options.scaling(path, monitor) if path else "default"
+        )
+
+    def _shown_on(self, monitor: str) -> str:
+        assignment = self._monitor_manager.get_assignment(monitor)
+        return assignment.wallpaper if assignment else ""
+
+    def SetWallpaperOn(self, monitors: list[str], path: str) -> bool:  # type: ignore[override]
+        logger.info("SetWallpaperOn(%r, %r)", monitors, path)
+        if not self._runner or not monitors or not path or not Path(path).exists():
+            return False
+        for monitor in monitors:
+            self._assign(monitor, path)
+        return self._apply_and_match(path, monitors)
+
+    def CopyMonitor(self, source: str, target: str) -> bool:  # type: ignore[override]
+        logger.info("CopyMonitor(%r, %r)", source, target)
+        path = self._shown_on(source)
+        if not self._runner or not path or source == target:
+            return False
+        options.copy_to_monitor(path, source, target)
+        self._assign(target, path)
+        return self._apply_and_match(path, [target])
+
+    def SwapMonitors(self, first: str, second: str) -> bool:  # type: ignore[override]
+        logger.info("SwapMonitors(%r, %r)", first, second)
+        on_first, on_second = self._shown_on(first), self._shown_on(second)
+        if not self._runner or first == second or not (on_first or on_second):
+            return False
+        # Read both before writing: it can be the same wallpaper.
+        moves = [
+            (path, monitor, options.load(path, before))
+            for path, before, monitor in ((on_first, first, second), (on_second, second, first))
+            if path
+        ]
+        for path, monitor, chosen in moves:
+            options.save(path, monitor, chosen)
+        self._assign(first, on_second)
+        self._assign(second, on_first)
+
+        # Otherwise a playlist would soon undo it.
+        other = {first: second, second: first}
+        for playlist in self._playlists.all():
+            playlist.monitor_assignments = [other.get(m, m) for m in playlist.monitor_assignments]
+        self._playlists.save()
+        return self._apply_and_match(on_second or on_first, [first, second])
 
     def _choose_scaling(self, monitor: str, path: str, scaling: str) -> None:
         """Remember a scaling chosen together with a wallpaper."""

@@ -21,6 +21,8 @@ All notable changes to Mural are documented here.
 - Opening a wallpaper's page, or the whole Workshop, in Steam, to subscribe or unsubscribe there.
 - Removing added folders from the library again.
 - Your own presets: save all options of a wallpaper under a name and load them on any monitor.
+- Showing a wallpaper on several monitors at once, mirrored on some of them if you like.
+- Copying or swapping what two monitors show, with options.
 - CI: tests, ruff and a package build.
 
 ### Changed

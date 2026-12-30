@@ -54,6 +54,7 @@ import logging
 import subprocess
 import threading
 from pathlib import Path
+from collections.abc import Callable
 from typing import Any, ClassVar
 
 from PySide6.QtCore import QSignalBlocker, QSize, Qt, QTimer
@@ -83,6 +84,7 @@ from mural.backend import discovery
 from mural.core import options
 from mural.gui.fade_overlay import FadeOverlay
 from mural.gui.library_tab import LibraryTab
+from mural.gui.monitors_dialog import MonitorsDialog
 from mural.gui.options_panel import OptionsPanel, PositionPreview
 from mural.gui.platform_tab import PlatformTab
 from mural.gui.playlist_tab import PlaylistTab
@@ -322,6 +324,14 @@ class _PreviewPanel(QWidget):
         self._monitor_res_label = QLabel()
         self._monitor_res_label.setStyleSheet("font-size: 11px; color: #555;")
         monitor_row.addWidget(self._monitor_res_label)
+        self._arrange_btn = QPushButton("Arrange")
+        self._arrange_btn.setFixedHeight(28)
+        self._arrange_btn.setToolTip("Show a wallpaper on several monitors, or copy and swap what they show")
+        self._arrange_menu = QMenu(self._arrange_btn)
+        self._arrange_menu.aboutToShow.connect(self._fill_arrange_menu)
+        self._arrange_btn.setMenu(self._arrange_menu)
+        self._arrange_btn.hide()
+        monitor_row.addWidget(self._arrange_btn)
         layout.addLayout(monitor_row)
 
         # Action buttons
@@ -580,6 +590,7 @@ class _PreviewPanel(QWidget):
 
     def _fill_monitor_list(self, current: str) -> None:
         self._monitor_combo.clear()
+        self._arrange_btn.hide()
 
         monitors: list[str] = []
         if self._core:
@@ -594,6 +605,7 @@ class _PreviewPanel(QWidget):
 
         for m in monitors:
             self._monitor_combo.addItem(m)
+        self._arrange_btn.setVisible(len(monitors) > 1)
 
         # Restore previous selection if still available.
         idx = self._monitor_combo.findText(current)
@@ -750,13 +762,21 @@ class _PreviewPanel(QWidget):
 
     def _on_apply(self) -> None:
         """Apply the current wallpaper to the selected monitor via D-Bus."""
-        if not self._current_info:
+        if not self._can_apply():
             return
+        monitor, path = self.selected_monitor(), self._current_info.path
+        self._options.flush()
+        scaling = self._options.display()["scaling"]
+        self._apply(lambda: self._core.SetWallpaper(monitor, path, scaling), path)
 
-        monitor = self._monitor_combo.currentText()
-        if not monitor or monitor.startswith("("):
+    def _can_apply(self) -> bool:
+        """Whether there is a wallpaper and a monitor; says what's missing."""
+        if not self._current_info:
+            return False
+
+        if not self.selected_monitor():
             QMessageBox.warning(self, "No Monitor", "No monitor selected.")
-            return
+            return False
 
         if self._current_info.source == "platform" and not Path(self._current_info.path).exists():
             QMessageBox.information(
@@ -764,7 +784,7 @@ class _PreviewPanel(QWidget):
                 "Download First",
                 "Download this wallpaper to your library before applying it.",
             )
-            return
+            return False
 
         if not self._core:
             QMessageBox.warning(
@@ -773,11 +793,12 @@ class _PreviewPanel(QWidget):
                 "The Mural Core Service is not running.\n"
                 "Start it with: systemctl --user start mural-core.service",
             )
-            return
+            return False
+        return True
 
+    def _apply(self, change: Callable[[], bool], path: str) -> None:
+        """Do *change*, behind a fade if there would be a gap, and say if it failed."""
         self._kill_preview()
-        self._options.flush()
-        scaling = self._options.display()["scaling"]
 
         from mural.gui.settings_tab import _load_settings as _ls
         _st = _ls()
@@ -787,11 +808,9 @@ class _PreviewPanel(QWidget):
         if fade_enabled and self._switches_live():
             fade_enabled = False
 
-        path = self._current_info.path
-
         def _do_set() -> None:
             try:
-                ok = self._core.SetWallpaper(monitor, path, scaling)
+                ok = change()
                 if not ok and not Path(path).exists():
                     QMessageBox.warning(self, "Apply Failed",
                                         "This wallpaper was deleted or moved.")
@@ -807,6 +826,77 @@ class _PreviewPanel(QWidget):
         else:
             _do_set()
         self.applied.emit()
+
+    def _fill_arrange_menu(self) -> None:
+        """Offer what can be done with the chosen monitor and each other one."""
+        menu, here = self._arrange_menu, self.selected_monitor()
+        menu.clear()
+        several = menu.addAction("Show This Wallpaper on Several Monitors…")
+        several.setEnabled(self._current_info is not None)
+        several.triggered.connect(self._on_several_monitors)
+        try:
+            used = {m: bool(self._core.GetCurrentWallpaper(m)) for m in self._monitors()}
+        except Exception:
+            logger.warning("Could not ask what the monitors show", exc_info=True)
+            return
+        for other in self._monitors():
+            if other == here:
+                continue
+            menu.addSeparator()
+            for text, able, change in (
+                (f"Copy {here} to {other}", used[here], lambda o=other: self._core.CopyMonitor(here, o)),
+                (f"Copy {other} to {here}", used[other], lambda o=other: self._core.CopyMonitor(o, here)),
+                (f"Swap {here} and {other}", used[here] or used[other],
+                 lambda o=other: self._core.SwapMonitors(here, o)),
+            ):
+                action = menu.addAction(text)
+                action.setEnabled(able)
+                action.triggered.connect(lambda _=False, c=change: self._arrange(c))
+
+    def _monitors(self) -> list[str]:
+        return [self._monitor_combo.itemText(i) for i in range(self._monitor_combo.count())]
+
+    def _arrange(self, change: Callable[[], bool]) -> None:
+        """Copy or swap, and show the options as they are afterwards."""
+        self._options.flush()
+
+        def _change() -> bool:
+            ok = change()
+            self._load_options()
+            return ok
+
+        self._apply(_change, "")
+
+    def _on_several_monitors(self) -> None:
+        """Ask where to show the current wallpaper, and show it there."""
+        if not self._can_apply():
+            return
+        self._options.flush()
+        info, here = self._current_info, self.selected_monitor()
+        by_default = resolve(info.path).display.get("flip-x", False)
+        dialog = MonitorsDialog(
+            info.name,
+            {m: options.load(info.path, m).display.get("flip-x", by_default) for m in self._monitors()},
+            here, self,
+        )
+        if dialog.exec() != MonitorsDialog.DialogCode.Accepted:
+            return
+        chosen = dialog.chosen()
+        try:
+            for monitor, flip in chosen.items():
+                before = options.load(info.path, monitor)
+                new = options.load(info.path, here if dialog.same_options.isChecked() else monitor)
+                new.display.pop("flip-x", None)
+                if flip != by_default:
+                    new.display["flip-x"] = flip
+                if new != before:
+                    options.save(info.path, monitor, new)
+        except OSError as exc:
+            QMessageBox.warning(self, "Not Saved", f"Mural couldn't save the options:\n{exc}")
+            return
+        self._load_options()
+        self.options_changed.emit(info.path)
+        self._apply(lambda: self._core.SetWallpaperOn(list(chosen), info.path), info.path)
 
     def _switches_live(self) -> bool:
         """Whether the running engine changes wallpapers without a gap."""
