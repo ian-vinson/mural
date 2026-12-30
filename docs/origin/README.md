@@ -12,4 +12,6 @@
 | Texts behind names like `ui_browse_properties_scheme_color` | Read from the user's own installation of Wallpaper Engine while Mural runs. Nothing of it is in this repository |
 | Placement in the preview (`mural/utils/placement.py`) | The rules of our engine fork (`WallpaperState.cpp`) |
 | Pausing for windows on Plasma | Our own work, from KDE's public KWin scripting documentation, tested with Plasma 6.8 |
+| Favourites and hidden age ratings | Our own work. The ratings are the values of `contentrating` in the `project.json` files of installed wallpapers |
+| Links that open the Workshop in Steam | Valve's public documentation of the Steam browser protocol |
 | Length of the server's secret | RFC 7518, section 3.2 |

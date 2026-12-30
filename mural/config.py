@@ -16,7 +16,7 @@ File layout::
     ~/.config/mural/
         settings.json    — GUI / playback preferences
         monitors.json    — per-monitor wallpaper assignments
-        library.json     — user-added library directories
+        library.json     — favourites and hidden ratings, see mural/core/library.py
 """
 
 from __future__ import annotations
@@ -31,7 +31,6 @@ logger = logging.getLogger(__name__)
 CONFIG_DIR = Path("~/.config/mural").expanduser()
 SETTINGS_FILE = CONFIG_DIR / "settings.json"
 MONITORS_FILE = CONFIG_DIR / "monitors.json"
-LIBRARY_FILE  = CONFIG_DIR / "library.json"
 
 DOWNLOAD_DIR = Path("~/.local/share/mural/downloads").expanduser()
 CACHE_DIR    = Path("~/.cache/mural").expanduser()

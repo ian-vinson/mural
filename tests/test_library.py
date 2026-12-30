@@ -1,0 +1,273 @@
+# tests/test_library.py
+#
+# Mural — Animated Wallpaper Platform for Linux
+# GPL v3 — see LICENSE
+
+"""Favourites, age ratings and Workshop links in the library."""
+
+from __future__ import annotations
+
+import json
+import os
+
+import pytest
+
+os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+
+from PySide6.QtCore import QPoint, Qt  # noqa: E402
+from PySide6.QtTest import QTest  # noqa: E402
+from PySide6.QtWidgets import QApplication, QMenu, QMessageBox  # noqa: E402
+
+from mural.core import library  # noqa: E402
+from mural.core.library import LibraryState, rating_name  # noqa: E402
+from mural.gui import library_tab  # noqa: E402
+from mural.gui.library_tab import LibraryTab, _classify_directory  # noqa: E402
+from mural.gui.wallpaper_card import _STAR, WallpaperCard, WallpaperInfo  # noqa: E402
+from mural.utils import workshop  # noqa: E402
+
+APP = QApplication.instance() or QApplication([])
+
+
+@pytest.fixture(autouse=True)
+def _own_files(tmp_path, monkeypatch):
+    monkeypatch.setattr(library, "LIBRARY_FILE", tmp_path / "config" / "library.json")
+    # No scan of installed wallpapers, no engine for missing thumbnails.
+    monkeypatch.setattr(library_tab, "_detect_steam_workshop_paths", lambda: [])
+    monkeypatch.setattr(LibraryTab, "_start_thumbnail_generation", lambda self: None)
+
+
+def _wallpaper(tmp_path, number, **project):
+    folder = tmp_path / "431960" / str(number)
+    folder.mkdir(parents=True)
+    (folder / "project.json").write_text(json.dumps({"title": f"w{number}", "type": "video", **project}))
+    return folder
+
+
+def _tab(tmp_path, *ratings):
+    tab = LibraryTab()
+    for number, rating in enumerate(ratings, 1):
+        more = {} if rating is None else {"contentrating": rating}
+        tab._on_wallpaper_found(_classify_directory(_wallpaper(tmp_path, number, **more)))
+    return tab
+
+
+def _shown(tab):
+    return [card.info.name for card in tab._visible_cards]
+
+
+def _saved():
+    return json.loads(library.LIBRARY_FILE.read_text())
+
+
+# --- what is remembered ------------------------------------------------------
+
+
+def test_nothing_saved_yet():
+    state = LibraryState()
+    assert not state.is_favourite("/w") and not state.hidden_ratings
+    assert not library.LIBRARY_FILE.exists()
+
+
+def test_favourites_and_ratings_are_kept(tmp_path):
+    state = LibraryState()
+    state.set_favourite(str(tmp_path / "a"), True)
+    state.set_favourite(str(tmp_path / "b"), True)
+    state.set_favourite(str(tmp_path / "b"), False)
+    state.set_hidden_ratings(["Mature", "nonsense"])
+    again = LibraryState()
+    assert again.is_favourite(str(tmp_path / "a")) and not again.is_favourite(str(tmp_path / "b"))
+    assert again.hidden_ratings == {"Mature"}
+
+
+def test_same_folder_through_a_link(tmp_path):
+    (tmp_path / "real").mkdir()
+    (tmp_path / "link").symlink_to(tmp_path / "real")
+    state = LibraryState()
+    state.set_favourite(str(tmp_path / "link"), True)
+    assert state.is_favourite(str(tmp_path / "real"))
+
+
+@pytest.mark.parametrize("content", ["{broken", "[]", '{"version": 2, "favourites": ["/w"]}'])
+def test_file_that_makes_no_sense_is_kept(content):
+    library.LIBRARY_FILE.parent.mkdir()
+    library.LIBRARY_FILE.write_text(content)
+    LibraryState().set_favourite("/new", True)
+    assert library.LIBRARY_FILE.with_suffix(".unreadable.json").read_text() == content
+    assert "/new" in _saved()["favourites"]
+
+
+def test_wrong_values_inside_are_left_out():
+    library.LIBRARY_FILE.parent.mkdir()
+    library.LIBRARY_FILE.write_text('{"version": 1, "favourites": [1, "/w"], "hidden_ratings": "x", "more": 5}')
+    state = LibraryState()
+    assert state.is_favourite("/w") and not state.hidden_ratings
+    state.set_favourite("/v", True)
+    assert _saved()["more"] == 5
+
+
+def test_not_saved_means_not_changed(monkeypatch):
+    state = LibraryState()
+
+    def _full(*_args, **_kwargs):
+        raise OSError("disk full")
+
+    monkeypatch.setattr(library.os, "replace", _full)
+    for change in (lambda: state.set_favourite("/w", True), lambda: state.set_hidden_ratings(["Mature"])):
+        with pytest.raises(OSError):
+            change()
+    assert not state.is_favourite("/w") and not state.hidden_ratings
+    assert list(library.LIBRARY_FILE.parent.iterdir()) == []
+
+
+@pytest.mark.parametrize(
+    ("value", "name"),
+    [("Everyone", "Everyone"), ("mature", "Mature"), (" Questionable ", "Questionable"),
+     (None, "Unrated"), ("", "Unrated"), ("PG-13", "Unrated"), (3, "Unrated")],
+)
+def test_rating_names(value, name):
+    assert rating_name(value) == name
+
+
+def test_preset_without_a_rating_has_that_of_its_wallpaper(tmp_path):
+    _wallpaper(tmp_path, 1, contentrating="Mature")
+    preset = _wallpaper(tmp_path, 2, dependency="1", preset={"a": 1})
+    (preset / "project.json").write_text(json.dumps({"title": "p", "dependency": "1", "preset": {"a": 1}}))
+    assert _classify_directory(preset).rating == "Mature"
+
+
+# --- the library -------------------------------------------------------------
+
+
+def test_hiding_ratings(tmp_path):
+    tab = _tab(tmp_path, "Everyone", "Questionable", "Mature", None)
+    assert _shown(tab) == ["w1", "w2", "w3", "w4"] and tab._btn_rating.text() == "Ratings: all"
+    tab._rating_boxes["Mature"].click()
+    tab._rating_boxes["Unrated"].click()
+    assert _shown(tab) == ["w1", "w2"] and tab._btn_rating.text() == "Ratings: 2 of 4"
+    assert "2 hidden by age rating" in tab._status_label.text()
+    tab._count_ratings()
+    assert tab._rating_boxes["Mature"].text() == "Mature (1)"
+    # The next window starts the same way, and clearing filters doesn't bring them back.
+    tab._clear_filters()
+    assert _shown(tab) == ["w1", "w2"]
+    again = LibraryTab()
+    assert not again._rating_boxes["Mature"].isChecked() and again._rating_boxes["Everyone"].isChecked()
+
+
+def test_ratings_that_cannot_be_saved(tmp_path, monkeypatch):
+    tab = _tab(tmp_path, "Everyone", "Mature")
+    said = []
+    monkeypatch.setattr(QMessageBox, "warning", lambda *args: said.append(args[-1]))
+
+    def _full(*_args, **_kwargs):
+        raise OSError("disk full")
+
+    monkeypatch.setattr(library.os, "replace", _full)
+    tab._rating_boxes["Mature"].click()
+    assert said and tab._rating_boxes["Mature"].isChecked() and _shown(tab) == ["w1", "w2"]
+
+
+def test_star_and_only_favourites(tmp_path):
+    tab = _tab(tmp_path, "Everyone", "Everyone", "Everyone")
+    selected, applied = [], []
+    tab.wallpaper_selected.connect(selected.append)
+    tab.wallpaper_apply_requested.connect(applied.append)
+    card = tab._visible_cards[1]
+    QTest.mouseClick(card, Qt.MouseButton.LeftButton, pos=_STAR.center())
+    assert card.favourite and not selected and LibraryState().is_favourite(card.info.path)
+
+    tab._btn_favourites.click()
+    assert _shown(tab) == ["w2"] and tab._visible_cards[0].favourite
+    tab._clear_filters()
+    assert _shown(tab) == ["w1", "w2", "w3"] and not tab._btn_favourites.isChecked()
+
+    # Taking the last one out while only favourites are shown.
+    tab._btn_favourites.click()
+    QTest.mouseClick(tab._visible_cards[0], Qt.MouseButton.LeftButton, pos=_STAR.center())
+    QTest.qWait(20)
+    assert _shown(tab) == [] and "click the star" in tab._status_label.text()
+    assert not applied
+
+
+def test_two_quick_clicks_on_the_star_change_no_wallpaper(tmp_path):
+    tab = _tab(tmp_path, "Everyone")
+    applied = []
+    tab.wallpaper_apply_requested.connect(applied.append)
+    card = tab._visible_cards[0]
+    QTest.mouseClick(card, Qt.MouseButton.LeftButton, pos=_STAR.center())
+    QTest.mouseDClick(card, Qt.MouseButton.LeftButton, pos=_STAR.center())
+    assert not applied
+    QTest.mouseDClick(card, Qt.MouseButton.LeftButton, pos=QPoint(20, 60))
+    assert len(applied) == 1
+
+
+def test_options_changed_for_a_wallpaper_that_is_filtered_out(tmp_path):
+    tab = _tab(tmp_path, "Everyone", "Mature")
+    path = tab._visible_cards[1].info.path
+    tab._rating_boxes["Mature"].click()
+    QTest.qWait(20)  # the old cards are deleted now
+    tab.refresh_card_indicators(path)
+
+
+# --- the menu and the Workshop -----------------------------------------------
+
+
+def _menu(card):
+    menu = QMenu()
+    card._fill_menu(menu)
+    return {action.text(): action for action in menu.actions()}, menu
+
+
+def test_menu(tmp_path, monkeypatch):
+    opened = []
+    monkeypatch.setattr(workshop, "open_page", lambda item="": opened.append(item) or True)
+    tab = _tab(tmp_path, "Everyone")
+    entries, _menu_kept = _menu(tab._visible_cards[0])
+    entries["Add to Favourites"].trigger()
+    entries["Show in Steam Workshop"].trigger()
+    assert opened == ["1"]
+    assert "Remove from Favourites" in _menu(tab._visible_cards[0])[0]
+
+
+def test_cards_elsewhere_have_no_star():
+    card = WallpaperCard(WallpaperInfo("w", "/x/431960/5"))
+    assert list(_menu(card)[0]) == ["Add to Playlist"]
+    seen = []
+    card.selected.connect(seen.append)
+    QTest.mouseClick(card, Qt.MouseButton.LeftButton, pos=_STAR.center())
+    assert len(seen) == 1
+
+
+@pytest.mark.parametrize(
+    ("path", "number"),
+    [("/s/content/431960/123", "123"), ("/s/content/431960/123/", "123"), ("/s/content/431960/mine", ""),
+     ("/home/me/123", ""), ("/s/content/431960/123/video.mp4", "")],
+)
+def test_workshop_number(path, number):
+    assert workshop.workshop_id(path) == number
+
+
+@pytest.mark.parametrize(
+    ("handler", "item", "url"),
+    [("steam.desktop\n", "5", "steam://url/CommunityFilePage/5"),
+     ("steam.desktop\n", "", "steam://url/SteamWorkshopPage/431960"),
+     ("", "5", "https://steamcommunity.com/sharedfiles/filedetails/?id=5")],
+)
+def test_opening_pages(monkeypatch, handler, item, url):
+    started = []
+
+    class _Answer:
+        stdout = handler
+
+    monkeypatch.setattr(workshop.subprocess, "run", lambda *a, **k: _Answer())
+    monkeypatch.setattr(workshop.subprocess, "Popen", lambda command, **k: started.append(command))
+    assert workshop.open_page(item) and started == [["xdg-open", url]]
+
+
+def test_opening_pages_without_xdg_utils(monkeypatch):
+    def _missing(*_args, **_kwargs):
+        raise FileNotFoundError("xdg-open")
+
+    monkeypatch.setattr(workshop.subprocess, "run", _missing)
+    monkeypatch.setattr(workshop.subprocess, "Popen", _missing)
+    assert not workshop.open_page("5")

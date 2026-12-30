@@ -35,7 +35,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import ClassVar
 
-from PySide6.QtCore import QSize, Qt, Signal
+from PySide6.QtCore import QRect, QSize, Qt, Signal
 from PySide6.QtGui import (
     QColor,
     QFont,
@@ -48,7 +48,9 @@ from PySide6.QtGui import (
 from PySide6.QtWidgets import QMenu, QSizePolicy, QWidget
 
 from mural.core import options
+from mural.core.library import UNRATED
 from mural.utils.properties import has_properties
+from mural.utils.workshop import workshop_id
 
 # Card geometry constants
 _CARD_W = 200
@@ -56,6 +58,9 @@ _CARD_H = 150
 _THUMB_H = 115       # height of the thumbnail area
 _BADGE_MARGIN = 6    # distance from top-right corner to badge edge
 _CORNER_RADIUS = 6
+
+# The star, in the bottom-right corner of the thumbnail
+_STAR = QRect(_CARD_W - 32, _THUMB_H - 30, 28, 26)
 
 # Badge colours per wallpaper type
 _BADGE_COLOURS: dict[str, QColor] = {
@@ -90,6 +95,7 @@ class WallpaperInfo:
         tags: List of tag strings.
         source: ``"local"`` or ``"platform"``.
         description: Long-form description from project.json, or ``""``.
+        rating: Age rating, one of :data:`mural.core.library.RATINGS`.
     """
 
     name: str
@@ -103,6 +109,7 @@ class WallpaperInfo:
     tags: list[str] = field(default_factory=list)
     source: str = "local"
     description: str = ""
+    rating: str = UNRATED
     aspect_mismatch: bool = False
     compatibility_warning: str = ""
 
@@ -147,11 +154,23 @@ class WallpaperCard(QWidget):
     # Emitted when "Add to Playlist" is chosen from the right-click menu.
     add_to_playlist_requested: ClassVar[Signal] = Signal(WallpaperInfo)
 
+    # Emitted when the wallpaper becomes a favourite, or no longer is one.
+    favourite_changed: ClassVar[Signal] = Signal(WallpaperInfo, bool)
+    # Emitted to show the wallpaper's page in the Steam Workshop.
+    workshop_requested: ClassVar[Signal] = Signal(WallpaperInfo)
+
     _PLACEHOLDER: QPixmap | None = None  # shared across all instances
 
-    def __init__(self, info: WallpaperInfo, parent: QWidget | None = None) -> None:
+    def __init__(
+        self,
+        info: WallpaperInfo,
+        parent: QWidget | None = None,
+        favourite: bool | None = None,
+    ) -> None:
+        """*favourite* is ``None`` where there are no favourites, and no star."""
         super().__init__(parent)
         self._info = info
+        self._favourite = favourite
         self._thumbnail: QPixmap | None = None
         self._hovered = False
         self._selected = False
@@ -183,6 +202,17 @@ class WallpaperCard(QWidget):
         """
         if self._selected != selected:
             self._selected = selected
+            self.update()
+
+    @property
+    def favourite(self) -> bool:
+        """Whether the star is lit."""
+        return bool(self._favourite)
+
+    def set_favourite(self, favourite: bool) -> None:
+        """Light the star, or put it out."""
+        if self._favourite is not None and self._favourite != favourite:
+            self._favourite = favourite
             self.update()
 
     def refresh_indicators(self) -> None:
@@ -240,6 +270,9 @@ class WallpaperCard(QWidget):
             self._draw_scaling_indicator(painter)
         elif self._info.aspect_mismatch:
             self._draw_aspect_mismatch_indicator(painter)
+
+        if self._favourite or (self._hovered and self._favourite is not None):
+            self._draw_star(painter)
 
         if self._selected:
             self._draw_selection_border(painter)
@@ -379,6 +412,17 @@ class WallpaperCard(QWidget):
         p.setPen(QColor("#FFD54F"))
         p.drawText(x, _THUMB_H - 20, 20, 18, Qt.AlignmentFlag.AlignCenter, "⚠")
 
+    def _draw_star(self, p: QPainter) -> None:
+        """Draw the star of favourites, or its outline to click on."""
+        font = QFont()
+        font.setPixelSize(18)
+        p.setFont(font)
+        background = QPainterPath()
+        background.addRoundedRect(_STAR, 4, 4)
+        p.fillPath(background, QColor(0, 0, 0, 150))
+        p.setPen(QColor("#FFD54F") if self._favourite else QColor("#E0E0E0"))
+        p.drawText(_STAR, Qt.AlignmentFlag.AlignCenter, "★" if self._favourite else "☆")
+
     def _draw_selection_border(self, p: QPainter) -> None:
         """Draw a coloured border around the card when selected."""
         pen = p.pen()
@@ -401,13 +445,26 @@ class WallpaperCard(QWidget):
 
     def mousePressEvent(self, event) -> None:  # type: ignore[override]
         if event.button() == Qt.MouseButton.LeftButton:
+            if self._on_star(event):
+                self._toggle_favourite()
+                return
             self.selected.emit(self._info)
         super().mousePressEvent(event)
 
     def mouseDoubleClickEvent(self, event) -> None:  # type: ignore[override]
         if event.button() == Qt.MouseButton.LeftButton:
+            if self._on_star(event):
+                # The second of two quick clicks, not a wish to change the wallpaper.
+                self._toggle_favourite()
+                return
             self.apply_requested.emit(self._info)
         super().mouseDoubleClickEvent(event)
+
+    def _on_star(self, event) -> bool:
+        return self._favourite is not None and _STAR.contains(event.position().toPoint())
+
+    def _toggle_favourite(self) -> None:
+        self.favourite_changed.emit(self._info, not self._favourite)
 
     def enterEvent(self, event) -> None:  # type: ignore[override]
         self._hovered = True
@@ -426,10 +483,21 @@ class WallpaperCard(QWidget):
             "QMenu::item:selected { background: #2979FF; color: #fff; }"
             "QMenu::item { padding: 4px 16px; }"
         )
-        add_action = menu.addAction("Add to Playlist")
-        chosen = menu.exec(event.globalPos())
-        if chosen is add_action:
-            self.add_to_playlist_requested.emit(self._info)
+        self._fill_menu(menu)
+        menu.exec(event.globalPos())
+
+    def _fill_menu(self, menu: QMenu) -> None:
+        """Add what can be done with this wallpaper to *menu*."""
+        if self._favourite is not None:
+            text = "Remove from Favourites" if self._favourite else "Add to Favourites"
+            menu.addAction(text).triggered.connect(self._toggle_favourite)
+        menu.addAction("Add to Playlist").triggered.connect(
+            lambda: self.add_to_playlist_requested.emit(self._info)
+        )
+        if self._favourite is not None and workshop_id(self._info.path):
+            menu.addAction("Show in Steam Workshop").triggered.connect(
+                lambda: self.workshop_requested.emit(self._info)
+            )
 
     # ------------------------------------------------------------------
     # Thumbnail loading

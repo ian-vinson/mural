@@ -30,28 +30,37 @@ progresses via Qt signals.
 from __future__ import annotations
 
 import json
+import logging
 from pathlib import Path
 from typing import ClassVar
 
 from PySide6.QtCore import Qt, QThread, QTimer, Signal
 from PySide6.QtWidgets import (
+    QCheckBox,
     QFileDialog,
     QFrame,
     QHBoxLayout,
     QLabel,
     QLineEdit,
+    QMenu,
+    QMessageBox,
     QProgressBar,
     QPushButton,
     QScrollArea,
     QSizePolicy,
     QVBoxLayout,
     QWidget,
+    QWidgetAction,
 )
 
 from shiboken6 import isValid
 
+from mural.core.library import RATINGS, UNRATED, LibraryState, rating_name
 from mural.gui.wallpaper_card import WallpaperCard, WallpaperInfo
+from mural.utils import workshop
 from mural.utils.properties import resolve
+
+logger = logging.getLogger(__name__)
 
 # ---------------------------------------------------------------------------
 # Wallpaper type detection constants
@@ -235,6 +244,8 @@ def _classify_directory(path: Path) -> WallpaperInfo | None:
             of = _parse_project_json(base / "project.json")
             meta["type"] = of["type"]
             meta["resolution"] = meta["resolution"] or of["resolution"]
+            if meta["rating"] == UNRATED:
+                meta["rating"] = of["rating"]
         pkg_ver = _get_pkg_version(base)
         return WallpaperInfo(
             name=meta["name"] or path.name,
@@ -245,6 +256,7 @@ def _classify_directory(path: Path) -> WallpaperInfo | None:
             author=meta["author"],
             tags=meta["tags"],
             description=meta["description"],
+            rating=meta["rating"],
             file_size=_dir_size(path),
             source="local",
             aspect_mismatch=_check_aspect_mismatch(meta["resolution"]),
@@ -271,11 +283,12 @@ def _parse_project_json(json_path: Path) -> dict:
     """Extract metadata from a Wallpaper Engine project.json.
 
     Returns a dict with keys: name, type, resolution, author, tags,
-    description, preview.  All values default to safe empty values on error.
+    description, preview, rating.  All values default to safe empty values on error.
     """
     empty: dict = {
         "name": "", "type": "scene", "resolution": "",
         "author": "", "tags": [], "description": "", "preview": "",
+        "rating": UNRATED,
     }
     try:
         data: dict = json.loads(json_path.read_text(encoding="utf-8", errors="replace"))
@@ -303,6 +316,7 @@ def _parse_project_json(json_path: Path) -> dict:
             "tags": tags,
             "description": data.get("description") or "",
             "preview": data.get("preview") or "",
+            "rating": rating_name(data.get("contentrating")),
         }
     except Exception:
         return empty
@@ -535,6 +549,8 @@ class LibraryTab(QWidget):
 
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
+        self._state = LibraryState()
+        self._only_favourites = False
         self._all_infos: list[WallpaperInfo] = []
         self._visible_cards: list[WallpaperCard] = []
         self._selected_card: WallpaperCard | None = None
@@ -562,6 +578,7 @@ class LibraryTab(QWidget):
         root.setSpacing(6)
 
         root.addLayout(self._build_toolbar())
+        root.addLayout(self._build_second_toolbar())
         root.addWidget(self._build_tag_row_widget())
 
         # Progress bar (hidden after scan completes)
@@ -613,7 +630,32 @@ class LibraryTab(QWidget):
             setattr(self, f"_btn_{key}", btn)
             toolbar.addWidget(btn)
 
-        toolbar.addSpacing(4)
+        return toolbar
+
+    def _build_second_toolbar(self) -> QHBoxLayout:
+        """Build the row below: in one row, it wouldn't fit in a small window."""
+        toolbar = QHBoxLayout()
+        toolbar.setSpacing(6)
+
+        self._btn_favourites = QPushButton("★ Favourites")
+        self._btn_favourites.setCheckable(True)
+        self._btn_favourites.setFixedHeight(30)
+        self._btn_favourites.setToolTip("Show only favourites")
+        self._btn_favourites.clicked.connect(self._set_only_favourites)
+        toolbar.addWidget(self._btn_favourites)
+
+        toolbar.addWidget(self._build_rating_button())
+
+        toolbar.addStretch()
+
+        workshop_btn = QPushButton("Workshop")
+        workshop_btn.setFixedHeight(30)
+        workshop_btn.setToolTip(
+            "Find new wallpapers in the Steam Workshop.\n"
+            "Press Ctrl+R here when Steam has downloaded them."
+        )
+        workshop_btn.clicked.connect(lambda: self._open_workshop())
+        toolbar.addWidget(workshop_btn)
 
         # Add folder button
         add_btn = QPushButton("+ Add Folder")
@@ -622,6 +664,28 @@ class LibraryTab(QWidget):
         toolbar.addWidget(add_btn)
 
         return toolbar
+
+    def _build_rating_button(self) -> QPushButton:
+        """Build the button with a check box for every age rating."""
+        self._btn_rating = QPushButton()
+        self._btn_rating.setFixedHeight(30)
+        self._btn_rating.setToolTip("Choose which age ratings the library shows")
+        menu = QMenu(self._btn_rating)
+        self._rating_boxes: dict[str, QCheckBox] = {}
+        for rating in RATINGS:
+            # Check boxes, because a menu closes after each of its own entries.
+            box = QCheckBox(rating)
+            box.setStyleSheet("QCheckBox { padding: 5px 14px; }")
+            box.setChecked(rating not in self._state.hidden_ratings)
+            box.toggled.connect(self._on_ratings_changed)
+            action = QWidgetAction(menu)
+            action.setDefaultWidget(box)
+            menu.addAction(action)
+            self._rating_boxes[rating] = box
+        menu.aboutToShow.connect(self._count_ratings)
+        self._btn_rating.setMenu(menu)
+        self._name_rating_button()
+        return self._btn_rating
 
     def _build_tag_row_widget(self) -> QWidget:
         """Build the tag-chip filter row (hidden until the scan finds tags)."""
@@ -845,13 +909,16 @@ class LibraryTab(QWidget):
         """Show 'Clear filters' when any filter is active."""
         active = (
             self._active_filter != "all"
+            or self._only_favourites
             or bool(self._active_tags)
             or bool(self._search.text().strip())
         )
         self._clear_btn.setVisible(active)
 
     def _clear_filters(self) -> None:
-        """Reset type filter, tag filter, and search box to defaults."""
+        """Reset type, favourites, tags and search. Hidden ratings stay hidden."""
+        self._only_favourites = False
+        self._btn_favourites.setChecked(False)
         self._active_tags.clear()
         for btn in self._tag_buttons.values():
             btn.setChecked(False)
@@ -868,11 +935,43 @@ class LibraryTab(QWidget):
             btn.setChecked(k == key)
         self._apply_filter()
 
+    def _set_only_favourites(self, only: bool) -> None:
+        """Show only favourites, or everything."""
+        self._only_favourites = only
+        self._apply_filter()
+
+    def _on_ratings_changed(self) -> None:
+        """Remember which ratings are ticked and refresh the grid."""
+        hidden = [r for r, box in self._rating_boxes.items() if not box.isChecked()]
+        try:
+            self._state.set_hidden_ratings(hidden)
+        except OSError as exc:
+            self._cannot_save(exc)
+            for rating, box in self._rating_boxes.items():
+                box.blockSignals(True)
+                box.setChecked(rating not in self._state.hidden_ratings)
+                box.blockSignals(False)
+        self._name_rating_button()
+        self._apply_filter()
+
+    def _name_rating_button(self) -> None:
+        """Say on the button that something is hidden."""
+        hidden = len(self._state.hidden_ratings)
+        shown = f"{len(RATINGS) - hidden} of {len(RATINGS)}" if hidden else "all"
+        self._btn_rating.setText(f"Ratings: {shown}")
+
+    def _count_ratings(self) -> None:
+        """Show how many wallpapers have each rating."""
+        for rating, box in self._rating_boxes.items():
+            count = sum(info.rating == rating for info in self._all_infos)
+            box.setText(f"{rating} ({count})")
+
     def _apply_filter(self) -> None:
         """Re-populate the grid based on all active filters."""
         self._update_clear_btn()
         self._grid.clear_cards()
         self._visible_cards.clear()
+        self._path_to_card.clear()  # these cards are about to be deleted
         self._selected_card = None
 
         for info in self._all_infos:
@@ -882,7 +981,11 @@ class LibraryTab(QWidget):
         self._update_status()
 
     def _matches_filter(self, info: WallpaperInfo) -> bool:
-        """Return ``True`` if *info* passes type, tag, and search filters."""
+        """Return ``True`` if *info* passes every filter."""
+        if info.rating in self._state.hidden_ratings:
+            return False
+        if self._only_favourites and not self._state.is_favourite(info.path):
+            return False
         # Type filter
         if self._active_filter != "all" and info.type != self._active_filter:
             return False
@@ -903,13 +1006,44 @@ class LibraryTab(QWidget):
 
     def _add_card(self, info: WallpaperInfo) -> None:
         """Create a card for *info* and add it to the grid."""
-        card = WallpaperCard(info)
+        card = WallpaperCard(info, favourite=self._state.is_favourite(info.path))
         card.selected.connect(self._on_card_selected)
         card.apply_requested.connect(self.wallpaper_apply_requested)
         card.add_to_playlist_requested.connect(self.add_to_playlist_requested)
+        card.favourite_changed.connect(self._on_favourite_changed)
+        card.workshop_requested.connect(self._on_workshop_requested)
         self._grid.add_card(card)
         self._visible_cards.append(card)
         self._path_to_card[info.path] = card
+
+    def _on_favourite_changed(self, info: WallpaperInfo, favourite: bool) -> None:
+        """Remember a favourite and show it on its card."""
+        try:
+            self._state.set_favourite(info.path, favourite)
+        except OSError as exc:
+            self._cannot_save(exc)
+            return
+        card = self._path_to_card.get(info.path)
+        if card is not None:
+            card.set_favourite(favourite)
+        if self._only_favourites:
+            # Later, because the card that sent this is one of those replaced.
+            QTimer.singleShot(0, self._apply_filter)
+
+    def _on_workshop_requested(self, info: WallpaperInfo) -> None:
+        self._open_workshop(workshop.workshop_id(info.path))
+
+    def _open_workshop(self, item: str = "") -> None:
+        """Show *item*, or the whole Workshop, in Steam."""
+        if not workshop.open_page(item):
+            QMessageBox.information(
+                self, "Not Available",
+                "xdg-open is missing, so Mural can't open this page:\n" + workshop.page_urls(item)[1],
+            )
+
+    def _cannot_save(self, exc: OSError) -> None:
+        logger.error("Can't save the library's settings: %s", exc)
+        QMessageBox.warning(self, "Not Saved", f"Mural couldn't save this:\n{exc}")
 
     def _on_card_selected(self, info: WallpaperInfo) -> None:
         """Update selection state and forward the signal."""
@@ -946,7 +1080,13 @@ class LibraryTab(QWidget):
         if shown == total:
             self._status_label.setText(f"{total} wallpaper{'s' if total != 1 else ''}")
         else:
-            self._status_label.setText(f"{shown} of {total} wallpapers")
+            text = f"{shown} of {total} wallpapers"
+            hidden = sum(info.rating in self._state.hidden_ratings for info in self._all_infos)
+            if hidden:
+                text += f" ({hidden} hidden by age rating)"
+            elif self._only_favourites and not shown and not self._scanning:
+                text += ". To add a favourite, click the star on a wallpaper."
+            self._status_label.setText(text)
 
     def resizeEvent(self, event) -> None:  # type: ignore[override]
         super().resizeEvent(event)

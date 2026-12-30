@@ -16,6 +16,9 @@ All notable changes to Mural are documented here.
 - Pausing for fullscreen, maximized and focused windows on KDE Plasma.
 - Choosing the engine in Settings.
 - A message that says why a wallpaper can't be shown.
+- Favourites: click the star on a wallpaper, and show only those with the button above the library.
+- Choosing which age ratings the library shows. Wallpapers without a rating have their own entry.
+- Opening a wallpaper's page, or the whole Workshop, in Steam, to subscribe or unsubscribe there.
 - CI: tests, ruff and a package build.
 
 ### Changed
@@ -27,6 +30,7 @@ All notable changes to Mural are documented here.
 - Dropdown options saved the place in the list instead of the value.
 - An engine without live options was ended by the signal meant to update them.
 - A deleted wallpaper on one monitor kept the others from starting.
+- Changing options after filtering the library used cards that were already deleted.
 
 ### Removed
 - The "Ping-pong" and "Video loop default" settings. They never did anything.
