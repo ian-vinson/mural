@@ -21,8 +21,11 @@ File layout::
 
 from __future__ import annotations
 
+import contextlib
 import json
 import logging
+import os
+import tempfile
 from pathlib import Path
 from typing import Any
 
@@ -51,6 +54,7 @@ _DEFAULTS: dict[str, Any] = {
     "autostart": True,
     # Plasma: show the wallpaper behind the desktop icons
     "plasma_desktop_integration": True,
+    "hide_desktop_icons": False,
     # Library
     "extra_library_dirs": [],
     # Platform
@@ -94,6 +98,25 @@ class MuralConfig:
             )
         except OSError as exc:
             logger.error("Could not save settings.json: %s", exc)
+
+    def change(self, **values: Any) -> bool:
+        """Change *values* here and in the file, and nothing else in it."""
+        self._data.update(values)
+        name = ""
+        try:
+            CONFIG_DIR.mkdir(parents=True, exist_ok=True)
+            saved = json.loads(SETTINGS_FILE.read_text(encoding="utf-8")) if SETTINGS_FILE.exists() else {}
+            handle, name = tempfile.mkstemp(dir=CONFIG_DIR, prefix=SETTINGS_FILE.name)
+            with os.fdopen(handle, "w", encoding="utf-8") as file:
+                json.dump({**saved, **values}, file, indent=2, ensure_ascii=False)
+            os.replace(name, SETTINGS_FILE)
+        except (OSError, ValueError, TypeError) as exc:
+            logger.error("Could not save settings.json: %s", exc)
+            if name:
+                with contextlib.suppress(OSError):
+                    os.unlink(name)
+            return False
+        return True
 
     # ------------------------------------------------------------------
     # Attribute-style access

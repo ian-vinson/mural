@@ -30,9 +30,12 @@ logger = logging.getLogger(__name__)
 
 PLUGIN_ID = "com.mural.wallpaper"
 _MIN_PLUGIN_VERSION = (0, 2)
+_HIDES_ICONS_VERSION = (0, 3)
 
 # Owned while the engine is drawing. The plugin watches it.
 ENGINE_BUS_NAME = "com.mural.Engine"
+# Owned while the desktop icons are hidden, so they come back without Mural.
+HIDDEN_ICONS_BUS_NAME = "com.mural.HiddenIcons"
 
 _KWIN_SCRIPT = """
 function isEngine(w) {
@@ -95,7 +98,12 @@ for (const d of desktops()) {
 """
 
 
-def plugin_installed() -> bool:
+def can_hide_icons() -> bool:
+    """Whether the installed plugin knows how to hide the icons."""
+    return plugin_installed(_HIDES_ICONS_VERSION)
+
+
+def plugin_installed(version_needed: tuple[int, int] = _MIN_PLUGIN_VERSION) -> bool:
     """Whether a version of the plugin that can be transparent is installed."""
     data_home = Path(os.environ.get("XDG_DATA_HOME") or "~/.local/share").expanduser()
     data_dirs = (os.environ.get("XDG_DATA_DIRS") or "/usr/local/share:/usr/share").split(":")
@@ -104,7 +112,7 @@ def plugin_installed() -> bool:
         try:
             version = json.loads(metadata.read_text(encoding="utf-8"))["KPlugin"]["Version"]
             # Plasma uses the first one it finds, so only that one counts.
-            return tuple(int(part) for part in version.split(".")[:2]) >= _MIN_PLUGIN_VERSION
+            return tuple(int(part) for part in version.split(".")[:2]) >= version_needed
         except FileNotFoundError:
             continue
         except (OSError, ValueError, KeyError, TypeError):
@@ -125,7 +133,7 @@ class PlasmaDesktop:
         self._script = KWinScript(connection, script_dir, "mural-desktop-order")
         self._corners: list[tuple[int, int]] | None = None
         self._watches: list[int] = []
-        self._owns_engine_name = False
+        self._names: set[str] = set()
         self._desktop_in_front = False
 
     def start(self) -> None:
@@ -149,6 +157,7 @@ class PlasmaDesktop:
             Gio.bus_unwatch_name(watch)
         self._watches.clear()
         self.set_engine_running(False)
+        self.hide_icons(False)
         self._script.unload()
 
     def manage(self, corners: Iterable[tuple[int, int]]) -> None:
@@ -161,18 +170,25 @@ class PlasmaDesktop:
 
     def set_engine_running(self, running: bool) -> None:
         """Tell the plugin whether there's a wallpaper to look through to."""
-        if running == self._owns_engine_name:
+        self._own(ENGINE_BUS_NAME, running)
+
+    def hide_icons(self, hidden: bool) -> None:
+        """Tell the plugin whether to hide the icons. Widgets stay."""
+        self._own(HIDDEN_ICONS_BUS_NAME, hidden)
+
+    def _own(self, name: str, wanted: bool) -> None:
+        if wanted == (name in self._names):
             return
+        bus = ("org.freedesktop.DBus", "/org/freedesktop/DBus", "org.freedesktop.DBus")
         try:
-            if running:
-                self._call("org.freedesktop.DBus", "/org/freedesktop/DBus",
-                           "org.freedesktop.DBus", "RequestName", "(su)", (ENGINE_BUS_NAME, 4))
+            if wanted:
+                self._call(*bus, "RequestName", "(su)", (name, 4))
+                self._names.add(name)
             else:
-                self._call("org.freedesktop.DBus", "/org/freedesktop/DBus",
-                           "org.freedesktop.DBus", "ReleaseName", "(s)", (ENGINE_BUS_NAME,))
-            self._owns_engine_name = running
+                self._call(*bus, "ReleaseName", "(s)", (name,))
+                self._names.discard(name)
         except Exception as exc:
-            logger.warning("[plasma] Could not update %s: %s", ENGINE_BUS_NAME, exc)
+            logger.warning("[plasma] Could not update %s: %s", name, exc)
 
     # ------------------------------------------------------------------
 

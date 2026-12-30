@@ -8,7 +8,8 @@
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-APPS_DIR="${HOME}/.local/share/applications"
+# The only folder where KDE looks for them
+APPS_DIR="${XDG_DATA_HOME:-${HOME}/.local/share}/kglobalaccel"
 
 DESKTOP_SRC="${SCRIPT_DIR}/mural-hotkeys.desktop"
 
@@ -36,3 +37,6 @@ echo "Available actions:"
 echo "  Pause/Resume Wallpaper  →  mural-cli toggle"
 echo "  Next Wallpaper          →  mural-cli next"
 echo "  Random Wallpaper        →  mural-cli random"
+echo "  Stop/Start Wallpaper    →  mural-cli stop toggle"
+echo "  Mute/Unmute Wallpaper   →  mural-cli mute"
+echo "  Hide/Show Desktop Icons →  mural-cli icons"

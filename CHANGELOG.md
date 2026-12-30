@@ -25,6 +25,10 @@ All notable changes to Mural are documented here.
 - Copying or swapping what two monitors show, with options.
 - Automation, in Settings: show a wallpaper, playlist or profile, or pause, while an app runs or plays sound, and
   change it at login or on days of the week.
+- Wallpapers with places for shortcuts: choose which app, file, website or music control each one opens.
+- Commands, menu entries and keyboard shortcuts to stop and mute wallpapers and to hide the desktop icons (Plasma).
+- Fixed: KDE never offered Mural's keyboard shortcuts. Install them again in Settings.
+- Fixed: choosing a wallpaper for a time of day or an activity only offered 200 of them, many twice.
 - CI: tests, ruff and a package build.
 
 ### Changed

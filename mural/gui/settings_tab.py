@@ -1244,7 +1244,7 @@ class SettingsTab(QWidget):
     def _pick_schedule_wallpaper(self, row: dict) -> None:
         dlg = WallpaperChooser(self)
         if dlg.exec() == QDialog.DialogCode.Accepted:
-            path = dlg.get_selected_path()
+            path = dlg.path()
             if path:
                 self._set_schedule_path(row, path)
 
@@ -1408,7 +1408,7 @@ class SettingsTab(QWidget):
     def _pick_activity_wallpaper(self, row: dict) -> None:
         dlg = WallpaperChooser(self)
         if dlg.exec() == QDialog.DialogCode.Accepted:
-            path = dlg.get_selected_path()
+            path = dlg.path()
             if path:
                 self._set_activity_path(row, path)
 
@@ -2094,19 +2094,23 @@ class SettingsTab(QWidget):
             non_kde_note.setStyleSheet("color: #888; font-size: 11px;")
             layout.addWidget(non_kde_note)
 
-        table = QTableWidget(3, 2)
+        commands = (
+            ("Pause / Resume", "mural-cli toggle"),
+            ("Stop / Start", "mural-cli stop toggle"),
+            ("Mute / Unmute", "mural-cli mute"),
+            ("Hide / Show desktop icons", "mural-cli icons"),
+            ("Next wallpaper", "mural-cli next"),
+            ("Random wallpaper", "mural-cli random"),
+        )
+        table = QTableWidget(len(commands), 2)
         table.setHorizontalHeaderLabels(["Action", "CLI command"])
         table.horizontalHeader().setSectionResizeMode(0, QHeaderView.ResizeMode.Stretch)
         table.horizontalHeader().setSectionResizeMode(1, QHeaderView.ResizeMode.Stretch)
         table.verticalHeader().setVisible(False)
         table.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
         table.setSelectionMode(QTableWidget.SelectionMode.NoSelection)
-        table.setMaximumHeight(96)
-        for row, (action, cmd) in enumerate([
-            ("Pause / Resume", "mural-cli toggle"),
-            ("Next wallpaper",  "mural-cli next"),
-            ("Random wallpaper", "mural-cli random"),
-        ]):
+        table.setFixedHeight(210)
+        for row, (action, cmd) in enumerate(commands):
             table.setItem(row, 0, QTableWidgetItem(action))
             table.setItem(row, 1, QTableWidgetItem(cmd))
         layout.addWidget(table)
@@ -2136,11 +2140,15 @@ class SettingsTab(QWidget):
     def _on_install_hotkeys(self) -> None:
         src_dir = Path(__file__).parent.parent / "hotkeys"
         desktop_src = src_dir / "mural-hotkeys.desktop"
-        apps_dir = Path.home() / ".local" / "share" / "applications"
+        # The only folder where KDE looks for them
+        data_home = Path(os.environ.get("XDG_DATA_HOME") or "~/.local/share").expanduser()
+        target = data_home / "kglobalaccel" / "mural-hotkeys.desktop"
         try:
-            apps_dir.mkdir(parents=True, exist_ok=True)
-            if desktop_src.exists():
-                shutil.copy2(str(desktop_src), str(apps_dir / "mural-hotkeys.desktop"))
+            target.parent.mkdir(parents=True, exist_ok=True)
+            # KDE may not look where the command is.
+            command = shutil.which("mural-cli") or "mural-cli"
+            text = desktop_src.read_text(encoding="utf-8")
+            target.write_text(text.replace("Exec=mural-cli", f"Exec={command}"), encoding="utf-8")
             for kbuildsycoca in ("kbuildsycoca6", "kbuildsycoca5"):
                 if shutil.which(kbuildsycoca):
                     subprocess.run(
@@ -2149,7 +2157,8 @@ class SettingsTab(QWidget):
                     )
                     break
             self._hotkeys_status_label.setText(
-                "Installed. Open System Settings → Keyboard → Shortcuts to assign keys."
+                "Installed. Open System Settings → Keyboard → Shortcuts to assign keys. "
+                "If Mural isn't in the list yet, log out and in once."
             )
             self._hotkeys_status_label.setStyleSheet("font-size: 11px; color: #4CAF50;")
         except Exception as exc:
@@ -2537,6 +2546,12 @@ class SettingsTab(QWidget):
         if options and "set-playback" not in engine.get("commands", []):
             text += " Pausing stops it, and changing the volume restarts it."
         self._engine_label.setText(text)
+
+    def show_muted(self, muted: bool) -> None:
+        """Show that the sound was turned off or on elsewhere. Other unsaved changes stay."""
+        if muted != self._settings.get("mute_audio", False):
+            self._settings["mute_audio"] = muted
+            self._mute_chk.setChecked(muted)
 
     def refresh_monitors(self) -> None:
         """Show the monitors that are connected now."""

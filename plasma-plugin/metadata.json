@@ -4,7 +4,7 @@
     "Name": "Mural",
     "Description": "Shows the wallpaper Mural is running behind your icons and widgets",
     "Icon": "video-display",
-    "Version": "0.2.0",
+    "Version": "0.3.0",
     "Website": "https://github.com/ian-vinson/mural",
     "BugReportUrl": "https://github.com/ian-vinson/mural/issues",
     "License": "GPL-3.0-or-later",

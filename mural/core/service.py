@@ -53,7 +53,7 @@ from dasbus.error import DBusError
 from dasbus.server.interface import dbus_interface
 from dasbus.typing import Str, Bool, Double, Int, List, Dict, Variant
 
-from mural.adapters.plasma_desktop import PlasmaDesktop
+from mural.adapters.plasma_desktop import PlasmaDesktop, can_hide_icons
 from mural.adapters.plasma_windows import PlasmaWindows, Windows
 from mural.backend.discovery import DiscoveryResult, discover, find_lwe_binary
 from mural.backend.runner import RUNTIME_DIR, BackendRunner, WallpaperAssignment
@@ -142,6 +142,18 @@ class IMuralCore:
 
     def TogglePause(self) -> Bool:
         """Toggle pause/resume; returns ``True`` if now paused, ``False`` if now running."""
+        ...
+
+    def SetStopped(self, stopped: Bool) -> None:
+        """Close the wallpapers, which also frees their memory, or show them again."""
+        ...
+
+    def SetMuted(self, muted: Bool) -> None:
+        """Turn the sound of all wallpapers off or on, and remember it."""
+        ...
+
+    def SetIconsHidden(self, hidden: Bool) -> Bool:
+        """Hide or show the desktop icons. ``False`` if that isn't possible here."""
         ...
 
     def GetGpuMemory(self) -> Str:
@@ -612,6 +624,8 @@ class MuralCoreService(IMuralCore):
     def SetEnabled(self, enabled: bool) -> None:  # type: ignore[override]
         logger.info("SetEnabled(%r)", enabled)
         self._enabled = enabled
+        if enabled:
+            self._pause_reasons.discard("stopped")
         if not self._runner:
             return
         if enabled:
@@ -620,8 +634,8 @@ class MuralCoreService(IMuralCore):
             self._runner.pause()
 
     def TogglePause(self) -> bool:  # type: ignore[override]
-        if "manual" in self._pause_reasons:
-            self._pause_reasons.discard("manual")
+        if self._pause_reasons & {"manual", "stopped"}:
+            self._pause_reasons -= {"manual", "stopped"}
             if not self._pause_reasons:
                 self._apply_all()
             logger.info("TogglePause → resumed")
@@ -632,6 +646,27 @@ class MuralCoreService(IMuralCore):
             self._pause_reasons.add("manual")
             logger.info("TogglePause → paused")
             return True
+
+    def SetStopped(self, stopped: bool) -> None:  # type: ignore[override]
+        self._set_pause("stopped", bool(stopped), "stop")
+
+    def SetMuted(self, muted: bool) -> None:  # type: ignore[override]
+        _cfg.change(mute_audio=bool(muted))
+        self.ApplySettings()
+
+    def SetIconsHidden(self, hidden: bool) -> bool:  # type: ignore[override]
+        if not self._can_hide_icons():
+            return False
+        _cfg.change(hide_desktop_icons=bool(hidden))
+        self._manage_plasma_desktops()
+        return True
+
+    def _can_hide_icons(self) -> bool:
+        return (
+            self._plasma_desktop is not None
+            and bool(_cfg.get("plasma_desktop_integration", True))
+            and can_hide_icons()
+        )
 
     def _on_shortcut(self, monitor: str, name: str) -> None:
         """Called from the runner's threads: somebody clicked a place for a shortcut."""
@@ -693,6 +728,12 @@ class MuralCoreService(IMuralCore):
             "pid": GLib.Variant("i", pid),
             "switches_live": GLib.Variant("b", bool(running and self._runner.switches_live)),
             "paused": GLib.Variant("b", bool(self._pause_reasons) or not self._enabled),
+            "stopped_by_user": GLib.Variant("b", "stopped" in self._pause_reasons),
+            "muted": GLib.Variant("b", bool(_cfg.get("mute_audio", False))),
+            "icons_hidden": GLib.Variant(
+                "b", self._can_hide_icons() and bool(_cfg.get("hide_desktop_icons", False))
+            ),
+            "can_hide_icons": GLib.Variant("b", self._can_hide_icons()),
             "paused_by_user": GLib.Variant("b", "manual" in self._pause_reasons),
             "engine": GLib.Variant("s", json.dumps(engine)),
             "problem": GLib.Variant("s", self._runner.problem if self._runner else ""),
@@ -960,6 +1001,9 @@ class MuralCoreService(IMuralCore):
             and self._runner.supports_control()
         ):
             names = {a.monitor_name for a in self._monitor_manager.active_assignments()}
+        self._plasma_desktop.hide_icons(
+            self._can_hide_icons() and bool(_cfg.get("hide_desktop_icons", False))
+        )
         self._plasma_desktop.manage(
             (m.x, m.y) for m in self._monitor_manager.monitors if m.name in names
         )
@@ -1830,6 +1874,7 @@ class MuralCoreService(IMuralCore):
 
     def _release(self, monitors: Iterable[str]) -> None:
         """Somebody chose a wallpaper: that counts more than the rules that hold now."""
+        self._pause_reasons.discard("stopped")
         monitors = set(monitors)
         self._released |= {(rule.id, m) for rule in self._active_rules for m in monitors}
         self._monitor_manager.show_temporarily(

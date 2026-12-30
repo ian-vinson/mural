@@ -66,6 +66,42 @@ def cmd_toggle(_args: argparse.Namespace) -> int:
     return 0
 
 
+def _wanted(args: argparse.Namespace, on: str, now: str) -> bool:
+    """Whether to turn something on, or the other way round without an argument."""
+    if args.state == "toggle":
+        return not bool(_get_proxy().GetStatus().get(now, False))
+    return args.state == on
+
+
+def cmd_stop(args: argparse.Namespace) -> int:
+    stopped = _wanted(args, "now", "stopped_by_user")
+    _get_proxy().SetStopped(stopped)
+    print("Wallpapers stopped." if stopped else "Wallpapers started.")
+    return 0
+
+
+def cmd_start(_args: argparse.Namespace) -> int:
+    _get_proxy().SetStopped(False)
+    print("Wallpapers started.")
+    return 0
+
+
+def cmd_mute(args: argparse.Namespace) -> int:
+    muted = _wanted(args, "on", "muted")
+    _get_proxy().SetMuted(muted)
+    print("Wallpapers muted." if muted else "Wallpapers have sound.")
+    return 0
+
+
+def cmd_icons(args: argparse.Namespace) -> int:
+    hidden = _wanted(args, "hide", "icons_hidden")
+    if not _get_proxy().SetIconsHidden(hidden):
+        print("Failed — this needs KDE Plasma on Wayland and Mural's desktop plugin.", file=sys.stderr)
+        return 1
+    print("Desktop icons hidden." if hidden else "Desktop icons shown.")
+    return 0
+
+
 def cmd_next(_args: argparse.Namespace) -> int:
     proxy = _get_proxy()
     ok = bool(proxy.NextWallpaper())
@@ -317,6 +353,14 @@ def build_parser() -> argparse.ArgumentParser:
     sub.add_parser("pause", help="Pause wallpaper rendering")
     sub.add_parser("resume", help="Resume wallpaper rendering")
     sub.add_parser("toggle", help="Toggle pause/resume")
+    p_stop = sub.add_parser("stop", help="Close the wallpapers, which frees their memory")
+    p_stop.add_argument("state", nargs="?", choices=["now", "toggle"], default="now",
+                        help="toggle: start them if they are stopped")
+    sub.add_parser("start", help="Show the wallpapers again after stop")
+    p_mute = sub.add_parser("mute", help="Turn the sound of wallpapers off or on")
+    p_mute.add_argument("state", nargs="?", choices=["toggle", "on", "off"], default="toggle")
+    p_icons = sub.add_parser("icons", help="Hide or show the desktop icons (KDE Plasma)")
+    p_icons.add_argument("state", nargs="?", choices=["toggle", "hide", "show"], default="toggle")
     sub.add_parser("next", help="Switch to the next wallpaper in the library")
     sub.add_parser("random", help="Switch to a random wallpaper from the library")
 
@@ -380,6 +424,10 @@ def main(argv: list[str] | None = None) -> None:
         "pause": cmd_pause,
         "resume": cmd_resume,
         "toggle": cmd_toggle,
+        "stop": cmd_stop,
+        "start": cmd_start,
+        "mute": cmd_mute,
+        "icons": cmd_icons,
         "next": cmd_next,
         "random": cmd_random,
         "status": cmd_status,

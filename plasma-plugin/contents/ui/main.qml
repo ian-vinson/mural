@@ -87,6 +87,44 @@ WallpaperItem {
     }
 
     // ---------------------------------------------------------------------
+    // Hidden icons
+    // ---------------------------------------------------------------------
+
+    // The Core Service owns this name while the icons are hidden.
+    DBus.DBusServiceWatcher {
+        id: hiddenIcons
+        busType: DBus.BusType.Session
+        watchedService: "com.mural.HiddenIcons"
+        onRegisteredChanged: iconFinder.tries = 0
+    }
+
+    // What draws the icons, in Plasma's folder view
+    property Item icons: null
+
+    Timer {
+        id: iconFinder
+        property int tries: 0
+        // Plasma may still be loading them.
+        interval: 500
+        repeat: true
+        triggeredOnStart: true
+        running: hiddenIcons.registered && !root.icons && tries < 20
+        onTriggered: {
+            ++tries;
+            for (let item = root.parent; item && !root.icons; item = item.parent) {
+                root.icons = item.folderViewLayer ?? null;
+            }
+        }
+    }
+
+    Binding {
+        target: root.icons
+        when: hiddenIcons.registered && root.icons !== null
+        property: "visible"
+        value: false
+    }
+
+    // ---------------------------------------------------------------------
     // What to show without an engine
     // ---------------------------------------------------------------------
 

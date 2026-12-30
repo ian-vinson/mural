@@ -1160,6 +1160,17 @@ class MainWindow(QMainWindow):
         self.pause_action.setEnabled(False)
         self.pause_action.triggered.connect(self._toggle_pause)
         service_menu.addAction(self.pause_action)
+        self.stop_action = QAction("S&top Wallpapers", self)
+        self.mute_action = QAction("&Mute Wallpapers", self)
+        self.icons_action = QAction("&Hide Desktop Icons", self)
+        for action, method in (
+            (self.stop_action, "SetStopped"), (self.mute_action, "SetMuted"),
+            (self.icons_action, "SetIconsHidden"),
+        ):
+            action.setCheckable(True)
+            action.setEnabled(False)
+            action.triggered.connect(lambda on, name=method: self._switch(name, on))
+            service_menu.addAction(action)
         service_menu.addSeparator()
         start_action = QAction("Start Core Service", self)
         start_action.triggered.connect(self._start_service)
@@ -1349,9 +1360,26 @@ class MainWindow(QMainWindow):
             self._status_bar_label.setText(f"Could not pause: {exc}")
         self._update_status_bar()
 
+    def _switch(self, method: str, on: bool) -> None:
+        try:
+            getattr(self._core, method)(on)
+        except Exception as exc:
+            self._status_bar_label.setText(f"That didn't work: {exc}")
+        self._update_status_bar()
+
     def _show_status(self, status: dict) -> None:
         """Show changes that happened outside this window."""
         self._settings_tab.show_engine_abilities(status)
+        # A service from before an update may not know these.
+        for action, key, able in (
+            (self.stop_action, "stopped_by_user", "stopped_by_user" in status),
+            (self.mute_action, "muted", "muted" in status),
+            (self.icons_action, "icons_hidden", bool(status.get("can_hide_icons", False))),
+        ):
+            action.setEnabled(able)
+            action.setChecked(bool(status.get(key, False)))
+        if "muted" in status:
+            self._settings_tab.show_muted(bool(status["muted"]))
 
         monitors = list(status.get("monitors", []))
         if monitors != self._known_monitors:
