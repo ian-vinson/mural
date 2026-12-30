@@ -29,6 +29,7 @@ import logging
 import os
 import shutil
 import tempfile
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -159,6 +160,57 @@ def is_customised(wallpaper: str) -> bool:
     monitors = entry.get("monitors")
     entries = [entry.get("shared"), *(monitors.values() if isinstance(monitors, dict) else ())]
     return any(item.display or item.properties for item in map(WallpaperOptions.from_json, entries))
+
+
+# ---------------------------------------------------------------------------
+# The user's own presets
+# ---------------------------------------------------------------------------
+
+
+def presets(wallpaper: str) -> dict[str, WallpaperOptions]:
+    """The presets saved for *wallpaper*, sorted by name."""
+    entry = _read().get(_key(wallpaper))
+    saved = entry.get("presets") if isinstance(entry, dict) else None
+    if not isinstance(saved, dict):
+        return {}
+    return {
+        name: WallpaperOptions.from_json(saved[name])
+        for name in sorted(saved, key=lambda n: (n.casefold(), n))
+    }
+
+
+def _change_presets(wallpaper: str, change: Callable[[dict[str, Any]], None]) -> None:
+    wallpapers = _read(for_writing=True)
+    entry = wallpapers.get(_key(wallpaper))
+    if not isinstance(entry, dict):
+        entry = wallpapers[_key(wallpaper)] = {}
+    if not isinstance(entry.get("presets"), dict):
+        entry["presets"] = {}
+    change(entry["presets"])
+    if not entry["presets"]:
+        del entry["presets"]
+    if not entry:
+        del wallpapers[_key(wallpaper)]
+    _write(wallpapers)
+
+
+def save_preset(wallpaper: str, name: str, chosen: WallpaperOptions) -> None:
+    """Save *chosen* as *name*, also if there is one with this name."""
+    _change_presets(wallpaper, lambda saved: saved.update({name: chosen.to_json()}))
+
+
+def delete_preset(wallpaper: str, name: str) -> None:
+    _change_presets(wallpaper, lambda saved: saved.pop(name, None))
+
+
+def rename_preset(wallpaper: str, old: str, new: str) -> None:
+    """Give *old* the name *new*, in place of one that has it already."""
+
+    def _rename(saved: dict[str, Any]) -> None:
+        if old in saved:
+            saved[new] = saved.pop(old)
+
+    _change_presets(wallpaper, _rename)
 
 
 # ---------------------------------------------------------------------------

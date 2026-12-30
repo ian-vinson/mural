@@ -37,6 +37,7 @@ from PySide6.QtWidgets import (
 
 from mural.core import options
 from mural.core.options import WallpaperOptions
+from mural.gui.presets import PresetsButton
 from mural.utils.conditions import holds
 from mural.utils.placement import move, place
 from mural.utils.properties import Project, WallpaperProperty, parse_properties, resolve
@@ -429,6 +430,8 @@ class OptionsPanel(QWidget):
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(6)
+        self.presets = PresetsButton(lambda: self._chosen, self.use)
+        layout.addWidget(self.presets)
         self._note = QLabel()
         self._note.setWordWrap(True)
         self._note.setStyleSheet("font-size: 11px; color: #FFB74D;")
@@ -621,6 +624,7 @@ class OptionsPanel(QWidget):
         for (x, y), button in self.alignment.items():
             button.setChecked((display["x"], display["y"]) == (x, y))
         self.display_reset.setEnabled(bool(self._chosen.display))
+        self.presets.refresh()
 
     def reset_display(self) -> None:
         self._chosen.display.clear()
@@ -766,6 +770,7 @@ class OptionsPanel(QWidget):
             elif heading is not None and visible and option.type != "divider":
                 heading.setVisible(True)
         self.options_reset.setEnabled(bool(self._chosen.properties))
+        self.presets.refresh()
 
     def reset_properties(self) -> None:
         self._chosen.properties.clear()
@@ -783,6 +788,7 @@ class OptionsPanel(QWidget):
         self._project = resolve(wallpaper)
         self._properties = parse_properties(wallpaper)
         self._chosen = options.load(wallpaper, monitor)
+        self.presets.set_wallpaper(wallpaper)
         hidden = hidden_settings(kind, wallpaper)
         for key, control in self._display_rows.items():
             for widget in (control, control.property("name_label")):
@@ -791,6 +797,14 @@ class OptionsPanel(QWidget):
         self._after_display_change()
         self._build_properties()
         self._preview.set_editable(True)
+
+    def use(self, chosen: WallpaperOptions) -> None:
+        """Replace all options with *chosen*, for example a preset."""
+        self._chosen = WallpaperOptions(dict(chosen.display), dict(chosen.properties))
+        self._show_values()
+        self._after_display_change()
+        self._build_properties()
+        self._save_soon()
 
     def set_engine(self, engine: dict[str, Any]) -> None:
         """Only offer what the engine in use can do."""

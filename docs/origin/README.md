@@ -14,4 +14,5 @@
 | Pausing for windows on Plasma | Our own work, from KDE's public KWin scripting documentation, tested with Plasma 6.8 |
 | Favourites and hidden age ratings | Our own work. The ratings are the values of `contentrating` in the `project.json` files of installed wallpapers |
 | Links that open the Workshop in Steam | Valve's public documentation of the Steam browser protocol |
+| Presets of the user | Our own work |
 | Length of the server's secret | RFC 7518, section 3.2 |

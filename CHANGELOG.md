@@ -20,6 +20,7 @@ All notable changes to Mural are documented here.
 - Choosing which age ratings the library shows. Wallpapers without a rating have their own entry.
 - Opening a wallpaper's page, or the whole Workshop, in Steam, to subscribe or unsubscribe there.
 - Removing added folders from the library again.
+- Your own presets: save all options of a wallpaper under a name and load them on any monitor.
 - CI: tests, ruff and a package build.
 
 ### Changed
