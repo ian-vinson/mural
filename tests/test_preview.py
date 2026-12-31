@@ -133,6 +133,8 @@ def test_closing_mural_stops_the_preview(tmp_path, how):
     engine = _engine(tmp_path)
     program = textwrap.dedent(f"""
         import os, signal, sys, time
+        # last, because our platform/ folder has the name of a module of Python
+        sys.path.append({os.path.dirname(os.path.dirname(os.path.abspath(__file__)))!r})
         from pathlib import Path
         from PySide6.QtCore import QTimer
         from PySide6.QtWidgets import QApplication
@@ -153,6 +155,6 @@ def test_closing_mural_stops_the_preview(tmp_path, how):
         time.sleep(.3)
         os._exit(0)
     """)
-    done = subprocess.run([sys.executable, "-c", program], capture_output=True, text=True, timeout=30, check=False)
+    done = subprocess.run([sys.executable, "-P", "-c", program], capture_output=True, text=True, timeout=30, check=False)
     assert done.returncode in ((-signal.SIGKILL,) if how == "killed" else (0, 9)), done.stderr
     assert _until(lambda: not _alive(_pid(tmp_path)))

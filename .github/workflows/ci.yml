@@ -21,11 +21,13 @@ jobs:
           python-version: ${{ matrix.python }}
           cache: pip
           cache-dependency-path: requirements*.txt
-      - name: Libraries Qt needs without a screen
+      - name: Libraries for Qt without a screen, and to build PyGObject
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends libegl1 libgl1 libdbus-1-3 libfontconfig1 libglib2.0-0 libxkbcommon0
-      - run: pip install -r requirements.txt pytest
+          sudo apt-get install -y --no-install-recommends libegl1 libgl1 libdbus-1-3 libfontconfig1 libglib2.0-0 libxkbcommon0 \
+            libgirepository-2.0-dev libcairo2-dev gir1.2-glib-2.0
+      # Packages of distributions take gi from the system. This Python isn't the one of the system, so it needs its own.
+      - run: pip install -r requirements.txt pytest PyGObject
       - name: Tests
         run: scripts/run-tests.sh tests/
         env:
