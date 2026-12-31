@@ -377,6 +377,7 @@ def test_engine_that_never_ends(tmp_path, monkeypatch, works):
     Image.new("RGB", (64, 48), RED).save(tmp_path / "ready.jpg")
     monkeypatch.setenv("PATH", "/usr/bin")
     _program(tmp_path, "engine", (
+        '[ $# -lt 2 ] && exit 1\n'
         f'echo $$ > {tmp_path}/pid; echo "$@" > {tmp_path}/said\n'
         'while [ "$1" != --screenshot ]; do shift; done\n'
         + (f'head -c 300 {tmp_path}/ready.jpg > "$2"; sleep 0.3; cp {tmp_path}/ready.jpg "$2"\n' if works else "")

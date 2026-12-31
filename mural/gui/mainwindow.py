@@ -382,6 +382,12 @@ class _PreviewPanel(QWidget):
 
         self._load_options()
 
+    def show_new_picture(self, info: WallpaperInfo) -> None:
+        """Show the new picture of a wallpaper if it's the current one."""
+        if info is self._current_info:
+            self._position.show_picture(info.thumbnail_path)
+            self._start_palette_extraction(info.thumbnail_path)
+
     def refresh_rating(self) -> None:
         """Show the age rating of the current wallpaper as it is now."""
         info = self._current_info
@@ -1185,6 +1191,10 @@ class MainWindow(QMainWindow):
         # Both content tabs feed the same preview panel.
         self._library_tab.wallpaper_selected.connect(self._preview.show_wallpaper)
         self._library_tab.ratings_changed.connect(self._preview.refresh_rating)
+        self._library_tab.thumbnail_changed.connect(self._preview.show_new_picture)
+        self._library_tab.is_fullscreen = self._something_is_fullscreen
+        self._library_tab.thumbnails.progress.connect(self._settings_tab.show_thumbnail_progress)
+        self._settings_tab.thumbnails_requested.connect(self._make_missing_thumbnails)
         self._library_tab.ratings_changed.connect(self._playlist_tab.show_ratings)
         self._library_tab.wallpaper_apply_requested.connect(self._on_quick_apply)
         self._platform_tab.wallpaper_selected.connect(self._preview.show_wallpaper)
@@ -1207,6 +1217,13 @@ class MainWindow(QMainWindow):
         from PySide6.QtGui import QShortcut
         dev_shortcut = QShortcut(QKeySequence("Ctrl+Shift+D"), self)
         dev_shortcut.activated.connect(self._on_toggle_dev_mode)
+
+    def _something_is_fullscreen(self) -> bool:
+        return self._core is not None and bool(_read_status(self._core).get("fullscreen", False))
+
+    def _make_missing_thumbnails(self) -> None:
+        if not self._library_tab.make_missing_thumbnails():
+            self._settings_tab.show_thumbnail_progress(0, 0)
 
     def _on_toggle_dev_mode(self) -> None:
         """Toggle the hidden Developer section in Settings."""

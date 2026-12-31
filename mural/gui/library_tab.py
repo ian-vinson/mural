@@ -31,7 +31,7 @@ from __future__ import annotations
 
 import json
 import logging
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable
 from pathlib import Path
 from typing import ClassVar
 
@@ -64,9 +64,10 @@ from mural.core import ratings
 from mural.core.library import RATINGS, LibraryState, extra_folders
 from mural.gui import look
 from mural.gui.notices import EmptyLibrary
+from mural.gui.thumbnails import Thumbnails
 from mural.gui.wallpaper_card import CardKeys, WallpaperCard, WallpaperInfo, card_height
 from mural.gui.workers import Worker
-from mural.utils import workshop
+from mural.utils import thumbnail_gen, workshop
 from mural.utils.properties import resolve
 
 logger = logging.getLogger(__name__)
@@ -77,8 +78,6 @@ logger = logging.getLogger(__name__)
 
 _VIDEO_EXTS = {".mp4", ".webm", ".mkv", ".avi", ".mov"}
 _IMAGE_EXTS = {".jpg", ".jpeg", ".png", ".gif", ".bmp", ".webp"}
-
-_THUMBNAIL_NAMES = ("preview.jpg", "preview.png", "preview.gif", "thumbnail.jpg")
 
 # Card grid spacing
 _CARD_SPACING = 12
@@ -154,11 +153,16 @@ class _LibraryScanWorker(Worker):
         return found
 
 
+def _picture_of(path: Path) -> str | None:
+    found = thumbnail_gen.picture_of(path)
+    return str(found) if found else None
+
+
 def _classify_file(path: Path) -> WallpaperInfo | None:
     """Return a :class:`WallpaperInfo` if *path* is a supported wallpaper file."""
     ext = path.suffix.lower()
     if ext in _VIDEO_EXTS:
-        thumb = _find_sibling_thumbnail(path)
+        thumb = _picture_of(path)
         return WallpaperInfo(
             name=path.stem,
             path=str(path),
@@ -172,7 +176,7 @@ def _classify_file(path: Path) -> WallpaperInfo | None:
             name=path.stem,
             path=str(path),
             type="image",
-            thumbnail_path=str(path),  # image is its own thumbnail
+            thumbnail_path=_picture_of(path),
             file_size=_safe_size(path),
             source="local",
         )
@@ -234,17 +238,6 @@ def _classify_directory(path: Path) -> WallpaperInfo | None:
     project_json = path / "project.json"
     if project_json.exists():
         meta = _parse_project_json(project_json)
-        # Prefer the preview filename from project.json, fall back to known names.
-        thumb: str | None = None
-        if meta["preview"]:
-            candidate = path / meta["preview"]
-            # Only accept the project.json preview if it is an image file;
-            # some wallpapers set the preview to a video file which QPixmap
-            # cannot load, and we don't want that to block the image fallback.
-            if candidate.exists() and candidate.suffix.lower() in _IMAGE_EXTS:
-                thumb = str(candidate)
-        if thumb is None:
-            thumb = _find_directory_thumbnail(path)
         # A preset only has the values, the rest is in the wallpaper it belongs to.
         base = Path(resolve(str(path)).path)
         if base != path:
@@ -256,7 +249,7 @@ def _classify_directory(path: Path) -> WallpaperInfo | None:
             name=meta["name"] or path.name,
             path=str(path),
             type=meta["type"],
-            thumbnail_path=thumb,
+            thumbnail_path=_picture_of(path),
             resolution=meta["resolution"],
             author=meta["author"],
             tags=meta["tags"],
@@ -270,12 +263,11 @@ def _classify_directory(path: Path) -> WallpaperInfo | None:
     # Web wallpaper — folder contains index.html
     index_html = path / "index.html"
     if index_html.exists():
-        thumb = _find_directory_thumbnail(path)
         return WallpaperInfo(
             name=path.name,
             path=str(path),
             type="web",
-            thumbnail_path=thumb,
+            thumbnail_path=_picture_of(path),
             file_size=_dir_size(path),
             source="local",
         )
@@ -324,26 +316,6 @@ def _parse_project_json(json_path: Path) -> dict:
         return empty
 
 
-def _find_directory_thumbnail(path: Path) -> str | None:
-    """Return the path to a preview image inside *path*, or ``None``."""
-    for name in _THUMBNAIL_NAMES:
-        candidate = path / name
-        if candidate.exists():
-            return str(candidate)
-    return None
-
-
-def _find_sibling_thumbnail(video_path: Path) -> str | None:
-    """Look for a thumbnail image next to *video_path* with the same stem."""
-    parent = video_path.parent
-    stem = video_path.stem
-    for ext in (".jpg", ".png", ".jpeg", ".webp"):
-        candidate = parent / (stem + ext)
-        if candidate.exists():
-            return str(candidate)
-    return None
-
-
 def _safe_size(path: Path) -> int:
     """Return file size in bytes, or 0 on error."""
     try:
@@ -365,29 +337,8 @@ def _dir_size(path: Path) -> int:
 
 
 # ---------------------------------------------------------------------------
-# Background thumbnail generation worker
+# Age ratings
 # ---------------------------------------------------------------------------
-
-class _ThumbnailGenWorker(Worker):
-    """Generates thumbnails for wallpapers that have no preview image.
-
-    Runs lwe --screenshot in a background thread for each candidate.
-    Emits ``thumbnail_ready(wallpaper_path, thumbnail_path)`` on success.
-    """
-
-    thumbnail_ready: ClassVar[Signal] = Signal(str, str)
-
-    def __init__(self, candidates: list[tuple[str, str]], lwe_binary: str) -> None:
-        super().__init__()
-        self._candidates = candidates
-        self._lwe_binary = lwe_binary
-
-    def run(self) -> None:
-        from mural.utils.thumbnail_gen import generate_thumbnail
-        for wallpaper_path, out_path in self._candidates:
-            if generate_thumbnail(self._lwe_binary, wallpaper_path, out_path):
-                self.thumbnail_ready.emit(wallpaper_path, out_path)
-
 
 class _RatingsWorker(Worker):
     """Asks Steam for the age ratings of *wallpapers*."""
@@ -553,6 +504,8 @@ class LibraryTab(QWidget):
     wallpaper_selected: ClassVar[Signal] = Signal(WallpaperInfo)
     wallpaper_apply_requested: ClassVar[Signal] = Signal(WallpaperInfo)
     add_to_playlist_requested: ClassVar[Signal] = Signal(WallpaperInfo)
+    # A wallpaper has another picture.
+    thumbnail_changed: ClassVar[Signal] = Signal(WallpaperInfo)
     # Other wallpapers may be hidden now.
     ratings_changed: ClassVar[Signal] = Signal()
 
@@ -571,7 +524,10 @@ class LibraryTab(QWidget):
         self._active_tags: set[str] = set()
         self._tag_buttons: dict[str, QPushButton] = {}
         self._scan_worker: _LibraryScanWorker | None = None
-        self._thumb_worker: _ThumbnailGenWorker | None = None
+        self.is_fullscreen: Callable[[], bool] = lambda: False
+        self.thumbnails = Thumbnails(lambda: self.is_fullscreen(), self)
+        self.thumbnails.made.connect(self._on_thumbnail_made)
+        self.thumbnails.failed.connect(self._on_thumbnail_failed)
         self._scanning: bool = False
         self._scan_again = False
         self._seen_paths: set[str] = set()
@@ -832,42 +788,41 @@ class LibraryTab(QWidget):
         self._pages.setCurrentIndex(1 if empty else 0)
 
     def _start_thumbnail_generation(self) -> None:
-        """Start a background thread to generate thumbnails for wallpapers that lack one."""
-        from mural.backend.discovery import find_lwe_binary
-        from mural.utils.thumbnail_gen import thumbnail_cache_path
+        """Make a clear picture of every wallpaper that has none yet."""
+        thumbnail_gen.forget_old(info.path for info in self._all_infos)
+        self.thumbnails.make_missing(info.path for info in self._all_infos)
 
-        binary = find_lwe_binary()
-        if not binary:
-            return
+    def make_missing_thumbnails(self) -> int:
+        """Look again for wallpapers without a clear picture. Returns how many there are."""
+        return self.thumbnails.make_missing(info.path for info in self._all_infos)
 
-        candidates: list[tuple[str, str]] = []
+    def _on_new_thumbnail_requested(self, info: WallpaperInfo) -> None:
+        problem = self.thumbnails.make_new(info.path)
+        if problem:
+            QMessageBox.information(self, "No New Thumbnail", problem)
+        else:
+            self._status_label.setText(f"Making a new thumbnail of “{info.name}”…")
+
+    def _on_thumbnail_made(self, wallpaper: str, picture: str) -> None:
+        """Show a new picture on the card and in the details."""
         for info in self._all_infos:
-            if info.thumbnail_path:
-                continue
-            out = thumbnail_cache_path(info.path)
-            if not out.exists():
-                candidates.append((info.path, str(out)))
-
-        if not candidates:
+            if info.path == wallpaper:
+                break
+        else:
             return
+        info.thumbnail_path = picture
+        self._thumbnails.pop(wallpaper, None)
+        card = self._path_to_card.get(wallpaper)
+        if card is not None:
+            card.reload_thumbnail()
+            if card.thumbnail is not None:
+                self._thumbnails[wallpaper] = card.thumbnail
+        self.thumbnail_changed.emit(info)
+        self._update_status()
 
-        if self._thumb_worker and self._thumb_worker.isRunning():
-            self._thumb_worker.quit()
-
-        self._thumb_worker = _ThumbnailGenWorker(candidates, str(binary))
-        self._thumb_worker.thumbnail_ready.connect(self._on_thumbnail_ready)
-        self._thumb_worker.start(priority=self._thumb_worker.Priority.LowestPriority)
-
-    def _on_thumbnail_ready(self, wallpaper_path: str, thumbnail_path: str) -> None:
-        """Update the card for *wallpaper_path* with the newly generated thumbnail."""
-        card = self._path_to_card.get(wallpaper_path)
-        if card is None:
-            return
-        px = QPixmap(thumbnail_path)
-        if not px.isNull():
-            card.set_thumbnail(px)
-            self._thumbnails[wallpaper_path] = card.thumbnail
-        card.info.thumbnail_path = thumbnail_path
+    def _on_thumbnail_failed(self, _wallpaper: str, why: str) -> None:
+        self._update_status()
+        QMessageBox.information(self, "No New Thumbnail", why)
 
     # ------------------------------------------------------------------
     # Filtering
@@ -1053,6 +1008,7 @@ class LibraryTab(QWidget):
         card.workshop_requested.connect(self._on_workshop_requested)
         card.mark_requested.connect(self._on_mark_requested)
         card.rating_requested.connect(self._on_rating_requested)
+        card.new_thumbnail_requested.connect(self._on_new_thumbnail_requested)
         self._grid.add_card(card)
         self._visible_cards.append(card)
         self._path_to_card[info.path] = card

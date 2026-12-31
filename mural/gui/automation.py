@@ -42,6 +42,7 @@ from mural.core.automation import Rule
 from mural.core.library import extra_folders
 from mural.gui import look
 from mural.utils.properties import read_project
+from mural.utils.thumbnail_gen import picture_of
 
 logger = logging.getLogger(__name__)
 
@@ -63,17 +64,6 @@ _DATA = Qt.ItemDataRole.UserRole
 def title_of(path: str) -> str:
     """The name of a wallpaper."""
     return str(read_project(path).get("title") or Path(path).stem) if path else ""
-
-
-def _preview_of(path: Path) -> str:
-    """The author's picture of a wallpaper, or an empty text."""
-    if path.is_file():
-        return str(path)
-    named = str(read_project(path).get("preview") or "")
-    for name in (named, "preview.jpg", "preview.png", "preview.gif"):
-        if name and (path / name).is_file():
-            return str(path / name)
-    return ""
 
 
 def describe(rule: Rule, playlists: Mapping[str, str], profiles: Mapping[str, str]) -> str:
@@ -156,7 +146,7 @@ class WallpaperChooser(QDialog):
         self.buttons.button(QDialogButtonBox.StandardButton.Ok).setEnabled(bool(path))
         picture = QPixmap()
         if path:
-            reader = QImageReader(_preview_of(Path(path)))
+            reader = QImageReader(str(picture_of(path) or ""))
             reader.setDecideFormatFromContent(True)
             picture = QPixmap.fromImage(reader.read())
         if picture.isNull():

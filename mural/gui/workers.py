@@ -34,9 +34,14 @@ class Worker(QThread):
         super().__init__(*args, **kwargs)
         _workers.add(self)
 
+    def stop(self) -> None:
+        """End soon. For threads that can."""
+
 
 def leave(code: int) -> int:
     """Return *code* to end the program with, or end it here if a thread is still busy."""
+    for worker in list(_workers):
+        worker.stop()
     until = time.monotonic() + _WAIT_MS / 1000
     busy = [
         worker for worker in list(_workers)

@@ -44,13 +44,12 @@ from mural.core import ratings
 from mural.gui import look
 from mural.gui.transition_picker import TransitionPicker, can_show_transitions
 from mural.gui.wallpaper_card import WallpaperInfo
+from mural.utils.thumbnail_gen import picture_of
 
 _IMAGE_EXTS = {".jpg", ".jpeg", ".png", ".gif", ".webp", ".bmp"}
 
 _THUMB_W = 56
 _THUMB_H = 42
-_THUMBNAIL_NAMES = ("preview.jpg", "preview.png", "preview.gif",
-                    "preview.webp", "thumbnail.jpg", "thumbnail.png")
 
 
 class _DnDList(QListWidget):
@@ -86,23 +85,17 @@ class _DnDList(QListWidget):
 
 
 def _load_icon(wallpaper_path: str) -> QIcon | None:
-    p = Path(wallpaper_path)
-    if not p.is_dir():
+    picture = picture_of(wallpaper_path)
+    if picture is None:
         return None
-    for name in _THUMBNAIL_NAMES:
-        candidate = p / name
-        if candidate.exists():
-            reader = QImageReader(str(candidate))
-            reader.setAutoTransform(True)
-            img = reader.read()
-            if not img.isNull():
-                px = look.fitted(
-                    QPixmap.fromImage(img), _THUMB_W, _THUMB_H, Qt.AspectRatioMode.KeepAspectRatioByExpanding
-                )
-                return QIcon(px)
-    return None
-
-
+    reader = QImageReader(str(picture))
+    reader.setDecideFormatFromContent(True)
+    image = reader.read()
+    if image.isNull():
+        return None
+    return QIcon(look.fitted(
+        QPixmap.fromImage(image), _THUMB_W, _THUMB_H, Qt.AspectRatioMode.KeepAspectRatioByExpanding
+    ))
 class PlaylistTab(QWidget):
     """Full playlist editor.
 

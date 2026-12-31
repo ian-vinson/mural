@@ -250,6 +250,8 @@ class WallpaperCard(QWidget):
     favourite_changed: ClassVar[Signal] = Signal(WallpaperInfo, bool)
     # Emitted to show the wallpaper's page in the Steam Workshop.
     workshop_requested: ClassVar[Signal] = Signal(WallpaperInfo)
+    # Emitted to let the engine take a new picture.
+    new_thumbnail_requested: ClassVar[Signal] = Signal(WallpaperInfo)
     # Emitted to select several: this one too or not any more, or with True everything up to it.
     mark_requested: ClassVar[Signal] = Signal(WallpaperInfo, bool)
     # Emitted to give this wallpaper, or all selected ones, an age rating; an empty one takes it back.
@@ -330,6 +332,11 @@ class WallpaperCard(QWidget):
         """Recompute disk-backed indicators and repaint the card."""
         self._has_props = self._check_has_props()
         self._has_custom_options = self._check_has_custom_options()
+        self.update()
+
+    def reload_thumbnail(self) -> None:
+        """Show the picture the wallpaper has now."""
+        self._load_thumbnail()
         self.update()
 
     def set_thumbnail(self, pixmap: QPixmap) -> None:
@@ -620,6 +627,9 @@ class WallpaperCard(QWidget):
             )
         if self._favourite is not None:
             self._add_rating_menu(menu)
+            menu.addAction("Make New Thumbnail").triggered.connect(
+                lambda: self.new_thumbnail_requested.emit(self._info)
+            )
 
     def _add_rating_menu(self, menu: QMenu) -> None:
         several = f" of {self._together} Wallpapers" if self._together > 1 else ""

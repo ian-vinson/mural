@@ -760,6 +760,8 @@ class MuralCoreService(IMuralCore):
             "pid": GLib.Variant("i", pid),
             "switches_live": GLib.Variant("b", bool(running and self._runner.switches_live)),
             "paused": GLib.Variant("b", bool(self._pause_reasons) or not self._enabled),
+            # Also if the wallpapers go on then. Only Plasma tells it.
+            "fullscreen": GLib.Variant("b", bool(self._windows.fullscreen)),
             "stopped_by_user": GLib.Variant("b", "stopped" in self._pause_reasons),
             "muted": GLib.Variant("b", bool(_cfg.get("mute_audio", False))),
             "icons_hidden": GLib.Variant(

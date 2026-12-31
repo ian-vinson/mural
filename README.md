@@ -61,7 +61,7 @@ WALLPAPER PLAYBACK
 
 LIBRARY
 - Browse 700+ local Wallpaper Engine workshop files with thumbnail previews
-- Thumbnails loaded from project.json preview field, GIF-capable
+- Clear thumbnails, from the whole animation of a preview or drawn by the engine
 - Full metadata: title, author, resolution, file size, tags, description
 - Parsed from each wallpaper's project.json automatically
 - Symlink-aware Steam path deduplication (resolves ~/.steam symlinks)

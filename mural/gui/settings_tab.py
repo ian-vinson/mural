@@ -73,7 +73,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from mural.backend import quality, steam, transitions
+from mural.backend import quality, transitions
 from mural.backend.discovery import find_assets_path, find_lwe_binary
 from mural.backend.features import engine_problem
 from mural.backend.runner import DECODERS, RENDER_DEBUG_TYPES
@@ -83,7 +83,7 @@ from mural.gui.automation import AutomationBox, WallpaperChooser, title_of
 from mural.gui.settings_pages import ALSO, SettingsPages
 from mural.gui.transition_picker import TransitionPicker, can_show_transitions
 from mural.gui.workers import Worker
-from mural.utils import hyprland, matugen, openrgb
+from mural.utils import hyprland, matugen, openrgb, thumbnail_gen
 from mural.utils.tools import ToolError, find
 
 logger = logging.getLogger(__name__)
@@ -233,37 +233,6 @@ _PAGE_OF = {key: page for page, keys in _ON_PAGE.items() for key in keys}
 _UNSAVED = "You have changes that aren't saved."
 
 
-def _schedule_preview_image(wallpaper_path: str) -> str | None:
-    """Return a path to a preview image for *wallpaper_path*, or None."""
-    p = Path(wallpaper_path)
-    if not p.is_dir():
-        return None
-    for name in ("preview.jpg", "preview.png", "preview.gif",
-                 "preview.webp", "thumbnail.jpg", "thumbnail.png"):
-        candidate = p / name
-        if candidate.exists():
-            return str(candidate)
-    proj = p / "project.json"
-    if proj.exists():
-        try:
-            data = json.loads(proj.read_text(encoding="utf-8"))
-            preview = data.get("preview", "")
-            if preview and (p / preview).exists():
-                return str(p / preview)
-        except Exception:
-            pass
-    return None
-
-
-def _scan_library_dirs() -> list[Path]:
-    """All installed wallpapers, each once."""
-    from mural.config import DOWNLOAD_DIR
-    from mural.core.library import extra_folders
-    from mural.core.wallpapers import installed
-
-    return installed([*steam.workshop_folders(), DOWNLOAD_DIR, *extra_folders()])
-
-
 def _load_settings() -> dict[str, Any]:
     """Load settings from disk, falling back to defaults for missing keys."""
     if not _SETTINGS_JSON.exists():
@@ -375,6 +344,7 @@ class SettingsTab(QWidget):
 
     settings_saved: Signal = Signal(dict)   # emitted after a successful save
     welcome_requested: Signal = Signal()
+    thumbnails_requested: Signal = Signal()
 
     def __init__(self, core_proxy: Any | None = None, parent: QWidget | None = None) -> None:
         super().__init__(parent)
@@ -1356,9 +1326,9 @@ class SettingsTab(QWidget):
         if path:
             row["path_label"].setText(title_of(path))
             look.text(row["path_label"], "plain", 11)
-            preview = _schedule_preview_image(path)
+            preview = thumbnail_gen.picture_of(path)
             if preview:
-                px = QPixmap(preview)
+                px = QPixmap(str(preview))
                 if not px.isNull():
                     row["thumb_label"].setPixmap(
                         look.fitted(px, look.grown(60), look.grown(40), Qt.AspectRatioMode.KeepAspectRatioByExpanding)
@@ -1943,9 +1913,9 @@ class SettingsTab(QWidget):
         layout.setSpacing(6)
 
         btn_row = QHBoxLayout()
-        gen_btn = QPushButton("Generate missing thumbnails")
+        gen_btn = QPushButton("Make Missing Thumbnails")
         gen_btn.setMinimumHeight(28)
-        gen_btn.clicked.connect(self._on_generate_thumbnails)
+        gen_btn.clicked.connect(self.thumbnails_requested)
         btn_row.addWidget(gen_btn)
         btn_row.addStretch()
         layout.addLayout(btn_row)
@@ -1957,55 +1927,11 @@ class SettingsTab(QWidget):
 
         return box
 
-    def _on_generate_thumbnails(self) -> None:
-        """Generate thumbnails for wallpapers that have none, in a background thread."""
-        import threading
-        from mural.utils.thumbnail_gen import generate_thumbnail, thumbnail_cache_path
-
-        binary = find_lwe_binary()
-        if not binary:
-            self._thumb_gen_label.setText("The engine is missing, so there can't be thumbnails.")
-            self._thumb_gen_label.show()
-            return
-
-        dirs = _scan_library_dirs()
-        candidates: list[str] = []
-        for wp_dir in dirs:
-            proj = wp_dir / "project.json"
-            if not proj.exists():
-                continue
-            for name in ("preview.jpg", "preview.png", "preview.gif", "thumbnail.jpg"):
-                if (wp_dir / name).exists():
-                    break
-            else:
-                out_path = thumbnail_cache_path(str(wp_dir))
-                if not out_path.exists():
-                    candidates.append(str(wp_dir))
-
-        if not candidates:
-            self._thumb_gen_label.setText("All wallpapers already have thumbnails.")
-            self._thumb_gen_label.show()
-            return
-
-        total = len(candidates)
-        self._thumb_gen_label.setText(f"Generating thumbnails: 0/{total}…")
+    def show_thumbnail_progress(self, done: int, total: int) -> None:
+        """Say how far the pictures are."""
+        text = f"Making thumbnails: {done} of {total}" if done < total else "All thumbnails are ready."
+        self._thumb_gen_label.setText(text)
         self._thumb_gen_label.show()
-        done: list[int] = [0]
-        lwe_str = str(binary)
-
-        def _worker() -> None:
-            for path in candidates:
-                out = thumbnail_cache_path(path)
-                generate_thumbnail(lwe_str, path, str(out))
-                done[0] += 1
-                self._thumb_gen_label.setText(
-                    f"Generating thumbnails: {done[0]}/{total}…"
-                )
-            self._thumb_gen_label.setText(
-                f"Done — generated thumbnails for {done[0]} wallpaper(s)."
-            )
-
-        threading.Thread(target=_worker, daemon=True, name="thumb-gen").start()
 
     # ------------------------------------------------------------------
     # Developer section (hidden; toggled via Ctrl+Shift+D)

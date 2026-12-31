@@ -12,36 +12,8 @@ import json
 from pathlib import Path
 
 from mural.config import CACHE_DIR
-from mural.utils.thumbnail_gen import thumbnail_cache_path
+from mural.utils.thumbnail_gen import picture_of
 from mural.utils.tools import ToolError, find, run
-
-_PREVIEW_NAMES = (
-    "preview.jpg", "preview.png", "preview.gif",
-    "thumbnail.jpg", "thumbnail.png",
-)
-_PICTURES = (".jpg", ".jpeg", ".png", ".gif", ".webp", ".bmp")
-
-
-def picture_of(wallpaper: str) -> Path | None:
-    """A picture that looks like *wallpaper*, which is a folder or a file."""
-    path = Path(wallpaper)
-    if path.is_dir():
-        names = [_preview_in(path), *_PREVIEW_NAMES]
-        for name in names:
-            if name and (path / name).is_file():
-                return path / name
-    elif path.suffix.lower() in _PICTURES and path.is_file():
-        return path
-    made = thumbnail_cache_path(wallpaper)
-    return made if made.is_file() else None
-
-
-def _preview_in(folder: Path) -> str:
-    try:
-        name = json.loads((folder / "project.json").read_text(encoding="utf-8")).get("preview")
-    except (OSError, ValueError, AttributeError):
-        return ""
-    return name if isinstance(name, str) else ""
 
 
 def title_of(wallpaper: str) -> str:

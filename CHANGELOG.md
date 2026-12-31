@@ -38,6 +38,9 @@ All notable changes to Mural are documented here.
 - Age ratings also come from Steam, and the stricter of the author's two ratings counts. "Set Age Rating" in the
   right-click menu chooses one yourself, also for several wallpapers (Ctrl+click, Shift+click or Ctrl+A). The details
   say where a rating comes from. Settings can turn off asking Steam.
+- Clear thumbnails: of an animated preview, the clearest picture instead of the first, which is often black. Without a
+  usable preview the engine draws the wallpaper, without a window or sound, and not while something is fullscreen.
+  "Make New Thumbnail" in the right-click menu asks for one. This needs an engine with `--window-hidden`.
 - Fixed: playlists, automation, the schedule and KDE Activities showed wallpapers whose age rating is hidden.
 - Moving between wallpapers with the arrow keys; Enter shows one, Space selects it.
 - The window tells in words whether wallpapers are running, stopped or paused.
