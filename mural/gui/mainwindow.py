@@ -49,6 +49,7 @@ from __future__ import annotations
 import json
 import logging
 import subprocess
+from html import escape
 from pathlib import Path
 from collections.abc import Callable
 from typing import Any, ClassVar
@@ -1069,7 +1070,7 @@ def _rating_text(info: WallpaperInfo) -> str:
 
 def _set_meta(label: QLabel, key: str, value: str) -> None:
     if value:
-        label.setText(f"<b>{key}</b> {value}")
+        label.setText(f"<b>{key}</b> {escape(value)}")  # it can be from anybody
         label.show()
     else:
         label.hide()

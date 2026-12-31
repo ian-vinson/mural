@@ -98,6 +98,7 @@ All notable changes to Mural are documented here.
 - Double-clicking a wallpaper uses the monitor chosen in the panel instead of always the first one.
 
 ### Fixed
+- Tags and descriptions of a wallpaper were read as HTML in its details.
 - A playlist showed a wallpaper twice when it was added again, until it was opened anew.
 - `mural-cli resume` didn't undo a pause made in the window, and the window didn't undo `mural-cli pause`.
 - `install.sh` left out `mural-cli`, which the keyboard shortcuts need.

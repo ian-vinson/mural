@@ -15,14 +15,14 @@ import pytest
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 from PySide6.QtCore import QPoint, Qt  # noqa: E402
-from PySide6.QtGui import QPixmap  # noqa: E402
+from PySide6.QtGui import QPixmap, QTextDocument  # noqa: E402
 from PySide6.QtTest import QTest  # noqa: E402
-from PySide6.QtWidgets import QApplication, QMenu, QMessageBox  # noqa: E402
+from PySide6.QtWidgets import QApplication, QLabel, QMenu, QMessageBox  # noqa: E402
 
 from mural.backend import steam  # noqa: E402
 from mural.core import library  # noqa: E402
 from mural.core.library import LibraryState, rating_name  # noqa: E402
-from mural.gui import library_tab  # noqa: E402
+from mural.gui import library_tab, mainwindow  # noqa: E402
 from mural.gui.library_tab import LibraryTab, _classify_directory  # noqa: E402
 from mural.gui.wallpaper_card import _STAR, WallpaperCard, WallpaperInfo  # noqa: E402
 from mural.utils import workshop  # noqa: E402
@@ -366,3 +366,11 @@ def test_a_number_is_no_creator(tmp_path):
     for project, author in (({"workshopid": "123"}, ""), ({"author": "Mira"}, "Mira"), ({"creator": "Tom"}, "Tom")):
         file.write_text(json.dumps(project))
         assert library_tab._parse_project_json(file)["author"] == author
+
+
+def test_text_of_a_wallpaper_is_only_text():
+    label = QLabel()
+    mainwindow._set_meta(label, "Description:", '<img src="x"><a href="https://x.example">a & b</a>')
+    document = QTextDocument()
+    document.setHtml(label.text())
+    assert document.toPlainText() == 'Description: <img src="x"><a href="https://x.example">a & b</a>'
