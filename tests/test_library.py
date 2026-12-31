@@ -19,6 +19,7 @@ from PySide6.QtGui import QPixmap  # noqa: E402
 from PySide6.QtTest import QTest  # noqa: E402
 from PySide6.QtWidgets import QApplication, QMenu, QMessageBox  # noqa: E402
 
+from mural.backend import steam  # noqa: E402
 from mural.core import library  # noqa: E402
 from mural.core.library import LibraryState, rating_name  # noqa: E402
 from mural.gui import library_tab  # noqa: E402
@@ -33,7 +34,7 @@ APP = QApplication.instance() or QApplication([])
 def _own_files(tmp_path, monkeypatch):
     monkeypatch.setattr(library, "LIBRARY_FILE", tmp_path / "config" / "library.json")
     # No scan of installed wallpapers, no engine for missing thumbnails.
-    monkeypatch.setattr(library_tab, "_detect_steam_workshop_paths", lambda: [])
+    monkeypatch.setattr(steam, "ROOTS", ())
     monkeypatch.setattr(LibraryTab, "_start_thumbnail_generation", lambda self: None)
 
 

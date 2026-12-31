@@ -71,7 +71,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from mural.backend import quality, transitions
+from mural.backend import quality, steam, transitions
 from mural.backend.features import engine_problem
 from mural.backend.runner import DECODERS, RENDER_DEBUG_TYPES
 from mural.gui.automation import AutomationBox, WallpaperChooser, title_of
@@ -208,13 +208,7 @@ def _scan_library_dirs() -> list[Path]:
     from mural.core.library import extra_folders
     from mural.core.wallpapers import installed
 
-    steam = [
-        Path(root).expanduser() / "steamapps/workshop/content/431960"
-        for root in ("~/.steam/steam", "~/.local/share/Steam",
-                     "~/.var/app/com.valvesoftware.Steam/.local/share/Steam",
-                     "~/snap/steam/common/.local/share/Steam")
-    ]
-    return installed([*steam, DOWNLOAD_DIR, *extra_folders()])
+    return installed([*steam.workshop_folders(), DOWNLOAD_DIR, *extra_folders()])
 
 
 def _load_settings() -> dict[str, Any]:

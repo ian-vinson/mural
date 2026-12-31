@@ -58,6 +58,7 @@ from PySide6.QtWidgets import (
 
 from shiboken6 import isValid
 
+from mural.backend import steam
 from mural.core.library import RATINGS, UNRATED, LibraryState, extra_folders, rating_name
 from mural.gui.notices import EmptyLibrary
 from mural.gui.wallpaper_card import WallpaperCard, WallpaperInfo
@@ -73,16 +74,6 @@ logger = logging.getLogger(__name__)
 
 _VIDEO_EXTS = {".mp4", ".webm", ".mkv", ".avi", ".mov"}
 _IMAGE_EXTS = {".jpg", ".jpeg", ".png", ".gif", ".bmp", ".webp"}
-
-# Steam App ID 431960 = Wallpaper Engine
-_WORKSHOP_CONTENT_ID = "431960"
-
-_STEAM_ROOTS: tuple[str, ...] = (
-    "~/.steam/steam",
-    "~/.local/share/Steam",
-    "~/.var/app/com.valvesoftware.Steam/.local/share/Steam",
-    "~/snap/steam/common/.local/share/Steam",
-)
 
 _THUMBNAIL_NAMES = ("preview.jpg", "preview.png", "preview.gif", "thumbnail.jpg")
 
@@ -365,29 +356,6 @@ def _dir_size(path: Path) -> int:
     except OSError:
         pass
     return total
-
-
-def _detect_steam_workshop_paths() -> list[Path]:
-    """Return Steam Workshop wallpaper_engine content directories, deduplicated by real path.
-
-    Steam installs often create ``~/.steam/steam`` as a symlink to
-    ``~/.local/share/Steam``, which would otherwise produce duplicate entries.
-    """
-    seen_real: set[Path] = set()
-    results: list[Path] = []
-    for root_str in _STEAM_ROOTS:
-        root = Path(root_str).expanduser()
-        candidate = root / "steamapps" / "workshop" / "content" / _WORKSHOP_CONTENT_ID
-        if not candidate.is_dir():
-            continue
-        try:
-            real = candidate.resolve()
-        except OSError:
-            real = candidate
-        if real not in seen_real:
-            seen_real.add(real)
-            results.append(candidate)
-    return results
 
 
 # ---------------------------------------------------------------------------
@@ -748,7 +716,7 @@ class LibraryTab(QWidget):
         self._scan_again = False
         seen_dirs: set[str] = set()
         dirs: list[Path] = []
-        for d in list(_detect_steam_workshop_paths()) + extra_folders(self._state):
+        for d in steam.workshop_folders() + extra_folders(self._state):
             key = str(d)
             if key not in seen_dirs:
                 seen_dirs.add(key)
@@ -822,7 +790,7 @@ class LibraryTab(QWidget):
         """Explain an empty library instead of showing a blank page."""
         empty = not self._all_infos
         if empty:
-            self._empty.explain(_STEAM_ROOTS, self._state.folders)
+            self._empty.explain(self._state.folders)
         self._pages.setCurrentIndex(1 if empty else 0)
 
     def _start_thumbnail_generation(self) -> None:

@@ -19,6 +19,7 @@ All notable changes to Mural are documented here.
 - An empty library says what is missing (Steam, Wallpaper Engine or wallpapers) and what to do.
 - A bar across the window when the engine is missing, to install it, choose it or look again.
 - Fixed: double-clicking a wallpaper said "Applied" even if it couldn't be shown.
+- Wallpaper Engine and Workshop wallpapers on other drives are found, wherever Steam keeps its games.
 - Favourites: click the star on a wallpaper, and show only those with the button above the library.
 - Choosing which age ratings the library shows. Wallpapers without a rating have their own entry.
 - Opening a wallpaper's page, or the whole Workshop, in Steam, to subscribe or unsubscribe there.

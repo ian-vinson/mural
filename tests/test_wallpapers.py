@@ -17,10 +17,10 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 from PySide6.QtTest import QTest  # noqa: E402
 from PySide6.QtWidgets import QApplication  # noqa: E402
 
+from mural.backend import steam  # noqa: E402
 from mural.core import library, service, wallpapers  # noqa: E402
 from mural.core.library import LibraryState, extra_folders  # noqa: E402
 from mural.core.service import MuralCoreService  # noqa: E402
-from mural.gui import library_tab  # noqa: E402
 from mural.gui.library_tab import LibraryTab  # noqa: E402
 
 APP = QApplication.instance() or QApplication([])
@@ -30,7 +30,7 @@ NOTHING: frozenset[str] = frozenset()
 @pytest.fixture(autouse=True)
 def _own_files(tmp_path, monkeypatch):
     monkeypatch.setattr(library, "LIBRARY_FILE", tmp_path / "config" / "library.json")
-    monkeypatch.setattr(library_tab, "_detect_steam_workshop_paths", lambda: [])
+    monkeypatch.setattr(steam, "ROOTS", ())
     monkeypatch.setattr(LibraryTab, "_start_thumbnail_generation", lambda self: None)
 
 
@@ -113,8 +113,6 @@ def test_service_uses_what_the_library_saved(tmp_path, monkeypatch):
     shown = {"DP-1": str(added / "a"), "DP-2": ""}
 
     class Service(MuralCoreService):
-        _STEAM_ROOTS = ()
-
         def __init__(self):
             pass
 

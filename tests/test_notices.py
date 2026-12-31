@@ -17,8 +17,9 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 from PySide6.QtWidgets import QApplication, QFileDialog, QMessageBox  # noqa: E402
 
+from mural.backend import steam  # noqa: E402
 from mural.core import library  # noqa: E402
-from mural.gui import library_tab, notices, settings_tab  # noqa: E402
+from mural.gui import notices, settings_tab  # noqa: E402
 from mural.gui.library_tab import LibraryTab  # noqa: E402
 from mural.gui.mainwindow import MainWindow  # noqa: E402
 from mural.gui.platform_tab import PlatformTab  # noqa: E402
@@ -59,7 +60,7 @@ def _own_files(tmp_path, monkeypatch):
     monkeypatch.setattr(library, "LIBRARY_FILE", tmp_path / "config" / "library.json")
     monkeypatch.setattr(settings_tab, "_CONFIG_DIR", tmp_path / "config")
     monkeypatch.setattr(settings_tab, "_SETTINGS_JSON", tmp_path / "config" / "settings.json")
-    monkeypatch.setattr(library_tab, "_STEAM_ROOTS", (str(tmp_path / "steam"),))
+    monkeypatch.setattr(steam, "ROOTS", (str(tmp_path / "steam"),))
     monkeypatch.setattr(LibraryTab, "_start_thumbnail_generation", lambda self: None)
     monkeypatch.setattr(PlatformTab, "_load_page", lambda self, **_: None)  # no network
 

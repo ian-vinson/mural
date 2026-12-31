@@ -35,6 +35,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from mural.backend import steam
 from mural.config import DOWNLOAD_DIR
 from mural.core import automation, wallpapers
 from mural.core.automation import Rule
@@ -127,15 +128,9 @@ class WallpaperChooser(QDialog):
 
     def _fill(self) -> None:
         library = LibraryState()
-        steam = [
-            Path(root).expanduser() / "steamapps/workshop/content/431960"
-            for root in ("~/.steam/steam", "~/.local/share/Steam",
-                         "~/.var/app/com.valvesoftware.Steam/.local/share/Steam",
-                         "~/snap/steam/common/.local/share/Steam")
-        ]
         found = [
             (title_of(str(path)), path)
-            for path in wallpapers.installed([*steam, DOWNLOAD_DIR, *extra_folders(library)])
+            for path in wallpapers.installed([*steam.workshop_folders(), DOWNLOAD_DIR, *extra_folders(library)])
             if not library.hidden_ratings or wallpapers.rating_of(path) not in library.hidden_ratings
         ]
         for title, path in sorted(found, key=lambda entry: entry[0].casefold()):

@@ -13,6 +13,7 @@ from PySide6.QtCore import Qt, QUrl, Signal
 from PySide6.QtGui import QColor, QDesktopServices, QPalette
 from PySide6.QtWidgets import QFrame, QHBoxLayout, QLabel, QPushButton, QSizePolicy, QVBoxLayout, QWidget
 
+from mural.backend import steam
 from mural.backend.discovery import find_assets_path
 
 ENGINE_PAGE = "https://github.com/ian-vinson/linux-wallpaperengine#readme"
@@ -106,17 +107,17 @@ class EmptyLibrary(QWidget):
         row.addWidget(button)
         return button
 
-    def explain(self, steam_roots: tuple[str, ...], folders: list[Path]) -> None:
-        """Say what is missing, looking for Steam in *steam_roots*. *folders* were added by hand."""
-        steam = any(Path(root).expanduser().is_dir() for root in steam_roots)
-        wallpaper_engine = steam and find_assets_path() is not None
+    def explain(self, folders: list[Path]) -> None:
+        """Say what is missing. *folders* were added by hand."""
+        has_steam = bool(steam.installations())
+        wallpaper_engine = has_steam and find_assets_path() is not None
         if wallpaper_engine:
             title = "No wallpapers yet"
             text = (
                 "Subscribe to wallpapers in the Steam Workshop. Steam downloads them, and then they appear here. "
                 "You can also add a folder with your own."
             )
-        elif steam:
+        elif has_steam:
             title = "Mural couldn't find Wallpaper Engine"
             text = (
                 "Mural needs files from Wallpaper Engine to show most wallpapers. You have to own it on Steam and "
@@ -133,6 +134,6 @@ class EmptyLibrary(QWidget):
             ) + ", ".join(map(str, folders))
         self.title.setText(title)
         self.text.setText(text)
-        self.get_steam.setVisible(not steam)
-        self.get_wallpaper_engine.setVisible(steam and not wallpaper_engine)
+        self.get_steam.setVisible(not has_steam)
+        self.get_wallpaper_engine.setVisible(has_steam and not wallpaper_engine)
         self.workshop.setVisible(wallpaper_engine)

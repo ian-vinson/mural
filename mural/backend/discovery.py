@@ -35,6 +35,7 @@ import shutil
 from dataclasses import dataclass
 from pathlib import Path
 
+from mural.backend import steam
 from mural.config import SETTINGS_FILE
 
 logger = logging.getLogger(__name__)
@@ -56,14 +57,6 @@ _BINARY_SEARCH_DIRS: tuple[str, ...] = (
 _service_engine: Path | None = None
 
 _ASSETS_RELATIVE = Path("steamapps/common/wallpaper_engine")
-
-# Ordered Steam root candidates (expanded at call-time so ~ resolves correctly).
-_STEAM_ROOT_CANDIDATES: tuple[str, ...] = (
-    "~/.steam/steam",
-    "~/.local/share/Steam",
-    "~/.var/app/com.valvesoftware.Steam/.local/share/Steam",
-    "~/snap/steam/common/.local/share/Steam",
-)
 
 
 @dataclass(frozen=True)
@@ -188,7 +181,7 @@ def find_assets_path() -> Path | None:
     Search order:
 
     1. ``MURAL_ASSETS_PATH`` environment variable.
-    2. Standard Steam installation roots (native, Flatpak, Snap).
+    2. Steam's folders for games, on every drive (native, Flatpak, Snap).
 
     The assets directory contains the ``assets/`` sub-folder that
     ``linux-wallpaperengine`` passes to ``--assets-dir``.
@@ -207,13 +200,9 @@ def find_assets_path() -> Path | None:
             "MURAL_ASSETS_PATH is set to %r but the directory does not exist", env_override
         )
 
-    # 2. Standard Steam roots.
-    for steam_root_str in _STEAM_ROOT_CANDIDATES:
-        steam_root = Path(steam_root_str).expanduser()
-        if not steam_root.is_dir():
-            continue
-
-        candidate = (steam_root / _ASSETS_RELATIVE).resolve()
+    # 2. Steam's folders for games.
+    for library in steam.libraries():
+        candidate = (library / _ASSETS_RELATIVE).resolve()
         if candidate.is_dir():
             assets_subdir = candidate / "assets"
             if assets_subdir.is_dir():

@@ -55,7 +55,7 @@ from dasbus.typing import Str, Bool, Double, Int, List, Dict, Variant
 
 from mural.adapters.plasma_desktop import PlasmaDesktop, can_hide_icons
 from mural.adapters.plasma_windows import PlasmaWindows, Windows
-from mural.backend import quality, transitions
+from mural.backend import quality, steam, transitions
 from mural.backend.discovery import DiscoveryResult, discover, find_lwe_binary
 from mural.backend.runner import RUNTIME_DIR, BackendRunner, WallpaperAssignment
 from mural.config import config as _cfg, DOWNLOAD_DIR
@@ -315,13 +315,6 @@ class MuralCoreService(IMuralCore):
     VERSION = "0.2.0-alpha"
 
     # Steam Workshop search roots for the library fallback.
-    _STEAM_ROOTS = (
-        "~/.steam/steam",
-        "~/.local/share/Steam",
-        "~/.var/app/com.valvesoftware.Steam/.local/share/Steam",
-        "~/snap/steam/common/.local/share/Steam",
-    )
-    _WORKSHOP_ID = "431960"
 
     def __init__(
         self,
@@ -2049,11 +2042,7 @@ class MuralCoreService(IMuralCore):
 
     def _library_folders(self, library: LibraryState) -> list[Path]:
         """Where wallpapers are: Steam's Workshop, downloads and added folders."""
-        steam = [
-            Path(root).expanduser() / "steamapps" / "workshop" / "content" / self._WORKSHOP_ID
-            for root in self._STEAM_ROOTS
-        ]
-        return [*steam, DOWNLOAD_DIR, *extra_folders(library)]
+        return [*steam.workshop_folders(), DOWNLOAD_DIR, *extra_folders(library)]
 
 
 # ---------------------------------------------------------------------------
