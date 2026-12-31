@@ -65,12 +65,14 @@ PassEnvironment=DISPLAY WAYLAND_DISPLAY XDG_RUNTIME_DIR XDG_CURRENT_DESKTOP XDG_
 # -----------------------------------------------------------------------
 # Process management
 #
-# KillMode=control-group ensures that linux-wallpaperengine (a child
-# process of mural-core) is also killed when the service stops, rather
-# than becoming an orphan.  BackendRunner also sends SIGTERM to the
-# process group on clean shutdown, but this is the safety net.
+# KillMode=mixed asks only mural-core to end.  It then ends
+# linux-wallpaperengine itself, which needs its browser helpers for a
+# moment longer to save what web wallpapers have stored.  With
+# control-group they were all ended at once, and that data was lost.
+# Whatever is still there afterwards, or after TimeoutStopSec, is killed,
+# so nothing is ever left running.
 # -----------------------------------------------------------------------
-KillMode=control-group
+KillMode=mixed
 KillSignal=SIGTERM
 
 # Give the service time to flush state and stop lwe cleanly before

@@ -81,6 +81,7 @@ All notable changes to Mural are documented here.
 - Double-clicking a wallpaper uses the monitor chosen in the panel instead of always the first one.
 
 ### Fixed
+- Web wallpapers lost what they had stored when Mural's service stopped, for example at logout.
 - "Next" showed the same wallpaper again every other time, because Steam's folder was listed twice.
 - Folders added to the library were forgotten when Mural was closed.
 - Closing Mural while it waited for a server ended it with a crash.
