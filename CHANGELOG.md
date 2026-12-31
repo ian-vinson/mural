@@ -7,6 +7,7 @@ All notable changes to Mural are documented here.
 ## [Unreleased]
 
 ### Added
+- "Surprise Me" sets any of the wallpapers the library shows now, and none the monitor had recently.
 - Mural says why the wallpapers stand still, for example "Paused: fullscreen game, on battery", and offers to resume
   only when that helps.
 - "Previous Wallpaper" goes back through the last 20 of each monitor: in the window, the tray, as a KDE shortcut and

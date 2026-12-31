@@ -592,6 +592,8 @@ class LibraryTab(QWidget):
     thumbnail_changed: ClassVar[Signal] = Signal(WallpaperInfo)
     # A wallpaper is no longer installed.
     wallpaper_gone: ClassVar[Signal] = Signal(str)
+    # Somebody wants any of the wallpapers shown here.
+    surprise_requested: ClassVar[Signal] = Signal()
     # Other wallpapers may be hidden now.
     ratings_changed: ClassVar[Signal] = Signal()
 
@@ -728,6 +730,12 @@ class LibraryTab(QWidget):
 
         toolbar.addWidget(self._build_rating_button())
         toolbar.addWidget(self._build_sort_button())
+
+        self._btn_surprise = QPushButton("Surprise Me")
+        self._btn_surprise.setMinimumHeight(30)
+        self._btn_surprise.setToolTip("Set any of the wallpapers shown here on the chosen monitor (Ctrl+Shift+R)")
+        self._btn_surprise.clicked.connect(self.surprise_requested)
+        toolbar.addWidget(self._btn_surprise)
 
         toolbar.addStretch()
 
@@ -1251,6 +1259,10 @@ class LibraryTab(QWidget):
             self._see(info)
             self._show_marks()
         return info
+
+    def shown(self) -> list[WallpaperInfo]:
+        """The wallpapers that pass all filters, in their order."""
+        return [card.info for card in self._visible_cards]
 
     def select_nothing(self) -> None:
         self._marked, self._chosen = set(), ""

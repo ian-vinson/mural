@@ -82,7 +82,7 @@ from PySide6.QtWidgets import (
 )
 
 from mural.backend import discovery, steam
-from mural.core import options, pausing, wallpapers
+from mural.core import history, options, pausing, wallpapers
 from mural.core.library import extra_folders
 from mural.core.monitor_manager import normalize_monitor_name
 from mural.gui import look, monitors, notices
@@ -104,6 +104,7 @@ from mural.gui.welcome import Checks, WelcomeGuide, is_new_user
 from mural.gui.window_size import WindowSize
 from mural.gui.workers import Worker
 from mural.utils.properties import resolve
+from mural.utils.workshop import wallpaper_key
 
 _MAP_MS = 2000
 _PREVIEW_MIN_W = 320
@@ -1155,6 +1156,7 @@ class MainWindow(QMainWindow):
 
         self._known_monitors: list[str] | None = None
         self._shown_problem = ""
+        self._surprised: dict[str, list[str]] = {}  # by monitor, the newest first
         self._leaving = False
         self.tray: QSystemTrayIcon | None = None
         self._welcome: WelcomeGuide | None = None
@@ -1299,6 +1301,10 @@ class MainWindow(QMainWindow):
         self.previous_action.setEnabled(False)
         self.previous_action.triggered.connect(lambda: self._previous_wallpaper(""))
         service_menu.addAction(self.previous_action)
+        self.surprise_action = QAction("Surprise M&e", self)
+        self.surprise_action.setShortcut(QKeySequence("Ctrl+Shift+R"))
+        self.surprise_action.triggered.connect(self._surprise)
+        service_menu.addAction(self.surprise_action)
         self.pause_action = QAction("&Pause Wallpapers", self)
         self.pause_action.setShortcut(QKeySequence("Ctrl+P"))
         self.pause_action.setEnabled(False)
@@ -1360,6 +1366,7 @@ class MainWindow(QMainWindow):
         self._settings_tab.thumbnails_requested.connect(self._make_missing_thumbnails)
         self._library_tab.ratings_changed.connect(self._playlist_tab.show_ratings)
         self._library_tab.wallpaper_apply_requested.connect(self._on_quick_apply)
+        self._library_tab.surprise_requested.connect(self._surprise)
         self._platform_tab.wallpaper_selected.connect(self._preview.show_wallpaper)
         self._platform_tab.wallpaper_apply_requested.connect(self._on_quick_apply)
 
@@ -1559,6 +1566,19 @@ class MainWindow(QMainWindow):
                 self._tell("There is no other wallpaper to show")
         except Exception as exc:
             self._tell(f"That didn't work: {exc}")
+
+    def _surprise(self) -> None:
+        """Set any wallpaper the library shows now on the chosen monitor, but none it had recently."""
+        monitor = self._preview.selected_monitor()
+        recent = [*self._surprised.get(monitor, []), *history.recent([monitor])]
+        shown = {info.path: info for info in self._library_tab.shown()}
+        path = wallpapers.surprise(list(shown), recent)
+        if not path:
+            self._tell("The library shows no other wallpaper to choose from")
+            return
+        # The helper only notes it once it's on the monitor.
+        self._surprised[monitor] = [wallpaper_key(path), *self._surprised.get(monitor, [])][:history.LONGEST]
+        self._on_quick_apply(shown[path])
 
     def _previous_wallpaper(self, monitor: str) -> None:
         """Go back on *monitor*, or where something changed last."""

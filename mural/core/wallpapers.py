@@ -12,6 +12,8 @@ import random
 from collections.abc import Callable, Iterable, Sequence
 from pathlib import Path
 
+from mural.utils.workshop import wallpaper_key
+
 # Whether a wallpaper isn't shown, usually because of its age rating.
 Hidden = Callable[[Path], bool]
 
@@ -73,3 +75,17 @@ def random_other(current: str, wallpapers: Sequence[Path], hidden: Hidden) -> Pa
     others = [*after, *before[:-1]]
     random.shuffle(others)
     return _first_shown([*others, *before[-1:]], hidden)
+
+
+def surprise(candidates: Sequence[str], recent: Sequence[str]) -> str:
+    """Any of *candidates* that isn't among the *recent* ones, given as their keys with the newest first.
+
+    If all of them are recent, one that was shown longer ago. Empty if there's nothing but the newest.
+    """
+    age = {key: at for at, key in reversed(list(enumerate(recent)))}
+    others = [path for path in candidates if age.get(wallpaper_key(path)) != 0]
+    fresh = [path for path in others if wallpaper_key(path) not in age]
+    if not fresh:
+        by_age = sorted(others, key=lambda path: -age[wallpaper_key(path)])
+        fresh = by_age[:(len(by_age) + 1) // 2]
+    return random.choice(fresh) if fresh else ""
