@@ -3,7 +3,7 @@ MURAL - README
 
 Mural is an open source animated wallpaper platform for Linux.
 Set video, scene, and web-based animated wallpapers on your desktop
-with a community content library, session persistence, native desktop
+with playlists, session persistence, native desktop
 environment integration, and Linux-native ricing tools — no terminal
 required after install.
 
@@ -11,7 +11,7 @@ Built for the Linux desktop Wallpaper Engine always refused to support.
 
 ![Mural Library Tab](assets/screenshots/1.png)
 
-![Mural Platform](assets/screenshots/2.png)
+![Mural Community](assets/screenshots/2.png)
 
 ![Mural Playlist](assets/screenshots/3.png)
 
@@ -152,7 +152,7 @@ PLANNED
 - XFCE support (X11 root window)
 - GNOME Shell extension support
 - Flatpak distribution via Flathub
-- Mural content platform (browse + download community wallpapers)
+- Mural Community (share wallpapers and find those of others)
 - Audio-reactive wallpapers via PipeWire
 - SteamOS / Steam Deck / TV mode
 - lwe upstream contributions: --msaa, --no-shadows, --no-reflections flags
@@ -318,9 +318,9 @@ STEAM WORKSHOP (local files only)
   Requires Steam + Wallpaper Engine installed locally.
   Mural does NOT download from Steam Workshop directly.
 
-MURAL PLATFORM
-  Browse and download community wallpapers (coming soon).
-  Free to use, no account required to download.
+MURAL COMMUNITY
+  Not open yet. Until then the Community tab only shows where else to find
+  wallpapers, and Mural contacts no server for it.
 
 ---
 
@@ -393,7 +393,7 @@ Key areas needing help:
   - Hyprland/wlroots adapter (wlr-layer-shell integration)
   - GNOME Shell extension adapter
   - XFCE X11 root window adapter
-  - Mural content platform backend
+  - Mural Community backend
   - UI/UX improvements
   - Wallpaper compatibility testing
 
@@ -436,7 +436,7 @@ Mural is that product.
 LICENSE
 -------
 Mural: GNU General Public License v3.0 — see LICENSE
-Mural platform API: MIT — see platform/LICENSE
+Mural Community API: MIT — see platform/LICENSE
 
 ---
 

@@ -43,7 +43,7 @@ RGB Sync:          OpenRGB SDK protocol v3 (TCP, port 6742)
 Packaging (v1):    AUR (PKGBUILD) — mural-git
 Packaging (v2):    Flatpak via io.qt.PySide.BaseApp
 
-License:           GPL v3 (application), MIT (content platform API)
+License:           GPL v3 (application), MIT (Community API)
 
 ---
 
@@ -72,7 +72,8 @@ mural/
 │   ├── gui/
 │   │   ├── mainwindow.py       # MainWindow + _PreviewPanel
 │   │   ├── library_tab.py      # Library browser + _CardGrid
-│   │   ├── platform_tab.py     # Mural platform tab (stub)
+│   │   ├── platform_tab.py     # Browser for the Community, switched off until there is a service
+│   │   ├── community_tab.py    # Community tab: "isn't open yet"
 │   │   ├── playlist_tab.py     # Playlist editor
 │   │   ├── settings_tab.py     # Settings UI (all sections)
 │   │   ├── wallpaper_card.py   # WallpaperCard widget + WallpaperInfo dataclass
@@ -110,7 +111,7 @@ mural/
 ├── systemd/
 │   └── mural-core.service      # systemd user unit
 │
-├── platform/                   # Mural content platform server (FastAPI)
+├── platform/                   # Mural Community server (FastAPI)
 │   ├── main.py
 │   ├── models.py
 │   ├── routes/

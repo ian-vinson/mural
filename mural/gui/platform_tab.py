@@ -228,7 +228,7 @@ class _FetchListingsWorker(Worker):
         if items is not None:
             self.results_ready.emit(items, total)
         else:
-            self.fetch_failed.emit("Could not reach the Mural platform API.")
+            self.fetch_failed.emit("Could not reach the Mural Community.")
 
 
 class _ThumbnailRunnable(QRunnable):
@@ -358,7 +358,7 @@ class PlatformTab(QWidget):
         toolbar.setSpacing(6)
 
         self._search = QLineEdit()
-        self._search.setPlaceholderText("Search platform…")
+        self._search.setPlaceholderText("Search the community…")
         self._search.setClearButtonEnabled(True)
         self._search.setMinimumHeight(30)
         self._search.returnPressed.connect(lambda: self._load_page(reset=True))
@@ -402,7 +402,7 @@ class PlatformTab(QWidget):
         look.text(icon, "plain", 48)
         layout.addWidget(icon)
 
-        msg = QLabel("Could not reach the Mural platform.\nCheck your internet connection.")
+        msg = QLabel("Could not reach the Mural Community.\nCheck your internet connection.")
         msg.setAlignment(Qt.AlignmentFlag.AlignCenter)
         look.text(msg, "muted")
         layout.addWidget(msg)

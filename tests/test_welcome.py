@@ -23,7 +23,7 @@ from PySide6.QtWidgets import QApplication, QFileDialog, QMessageBox  # noqa: E4
 from mural import main  # noqa: E402
 from mural.backend import discovery, steam  # noqa: E402
 from mural.core import library  # noqa: E402
-from mural.gui import settings_tab, welcome  # noqa: E402
+from mural.gui import mainwindow, settings_tab, welcome  # noqa: E402
 from mural.gui.library_tab import LibraryTab  # noqa: E402
 from mural.gui.mainwindow import MainWindow  # noqa: E402
 from mural.gui.platform_tab import PlatformTab  # noqa: E402
@@ -227,7 +227,7 @@ def test_window_answers_what_is_there(tmp_path, monkeypatch):
     assert "found 1 wallpaper." in guide.text.text()
     guide.go(LAST)
     assert guide.title.text() == "You're ready"
-    window._switch_tab(3)
+    window._switch_tab(mainwindow.SETTINGS)
     guide.next.click()
     assert window._stack.currentIndex() == 0 and window._welcome is None
 

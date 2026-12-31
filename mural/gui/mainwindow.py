@@ -21,7 +21,7 @@
 Layout (mirrors the DEVGUIDE specification)::
 
     ┌──────────────────────────────────────────────────┐
-    │  [Library]  [Platform]  [Settings]               │
+    │  [Library] [Create] [Playlist] [Community] [...] │
     ├────────────────────────┬─────────────────────────┤
     │                        │  Preview Panel          │
     │  Wallpaper grid        │  ┌───────────────────┐  │
@@ -36,15 +36,12 @@ Layout (mirrors the DEVGUIDE specification)::
     │ Status bar                                       │
     └──────────────────────────────────────────────────┘
 
-The Settings tab replaces the left panel at full width; the preview
-panel is hidden while Settings is active.
+The other tabs use the full width; the preview panel belongs to the Library.
 
 Connections
 -----------
 LibraryTab.wallpaper_selected   → _PreviewPanel.show_wallpaper
-PlatformTab.wallpaper_selected  → _PreviewPanel.show_wallpaper
 _PreviewPanel "Set as Wallpaper"→ core.SetWallpaper(monitor, path)
-PlatformTab.wallpaper_downloaded→ LibraryTab.refresh
 """
 
 from __future__ import annotations
@@ -87,6 +84,8 @@ from mural.core.library import extra_folders
 from mural.core.monitor_manager import normalize_monitor_name
 from mural.gui import look, monitors, notices
 from mural.gui.fade_overlay import FadeOverlay
+from mural.gui import community_tab
+from mural.gui.community_tab import CommunityTab, MessagePage
 from mural.gui.library_tab import LibraryTab
 from mural.gui.automation import title_of
 from mural.gui.icon import app_icon
@@ -118,6 +117,10 @@ _WIN_MIN_H     = 680
 # ---------------------------------------------------------------------------
 
 logger = logging.getLogger(__name__)
+
+# The tabs, with their keys in the View menu
+_PAGES = ("&Library", "&Create", "&Playlist", "C&ommunity", "&Settings")
+LIBRARY, CREATE, PLAYLIST, COMMUNITY, SETTINGS = range(len(_PAGES))
 
 
 class _PaletteWorker(Worker):
@@ -165,7 +168,7 @@ class _PreviewPanel(QWidget):
     def __init__(
         self,
         core_proxy: Any | None,
-        platform_tab: PlatformTab,
+        platform_tab: PlatformTab | None,
         parent: QWidget | None = None,
     ) -> None:
         super().__init__(parent)
@@ -1026,8 +1029,8 @@ class _PreviewPanel(QWidget):
             return False
 
     def _on_download(self) -> None:
-        """Delegate download to the platform tab."""
-        if self._current_info:
+        """Let the Community tab download it."""
+        if self._current_info and self._platform_tab:
             self._platform_tab.download_selected(self._current_info)
 
     def _on_open_folder(self) -> None:
@@ -1197,20 +1200,25 @@ class MainWindow(QMainWindow):
         self._splitter.setChildrenCollapsible(False)
         root.addWidget(self._splitter, 1)
 
-        # Left: stacked widget (Library | Platform | Settings)
+        # Left: the pages, in the order of _PAGES
         self._stack = QStackedWidget()
         self._splitter.addWidget(self._stack)
 
-        # Build the four tab contents
         self._library_tab = LibraryTab()
-        self._platform_tab = PlatformTab()
+        self._create_tab = MessagePage(
+            "Make your own wallpaper",
+            "Here you'll make wallpapers from your own pictures and videos. This page isn't ready yet.", {},
+        )
+        # The browser asks its server for wallpapers as soon as it exists.
+        self._platform_tab = PlatformTab() if community_tab.IS_OPEN else None
+        self._community_tab = self._platform_tab or CommunityTab()
         self._playlist_tab = PlaylistTab(core_proxy=self._core)
         self._settings_tab = SettingsTab(core_proxy=self._core)
 
-        self._stack.addWidget(self._library_tab)   # index 0
-        self._stack.addWidget(self._platform_tab)  # index 1
-        self._stack.addWidget(self._playlist_tab)  # index 2
-        self._stack.addWidget(self._settings_tab)  # index 3
+        for page in (
+            self._library_tab, self._create_tab, self._playlist_tab, self._community_tab, self._settings_tab,
+        ):
+            self._stack.addWidget(page)
 
         # Right: preview panel
         self._preview = _PreviewPanel(
@@ -1239,8 +1247,8 @@ class MainWindow(QMainWindow):
         self._tabs.setDocumentMode(True)
         self._tabs.setDrawBase(False)
         self._tabs.setExpanding(False)
-        for label in ("Library", "Platform", "Playlist", "Settings"):
-            self._tabs.addTab(label)
+        for label in _PAGES:
+            self._tabs.addTab(label.replace("&", ""))
         self._tabs.currentChanged.connect(self._switch_tab)
         layout.addWidget(self._tabs)
 
@@ -1277,19 +1285,10 @@ class MainWindow(QMainWindow):
         file_menu.setToolTipsVisible(True)
 
         view_menu = menubar.addMenu("&View")
-        lib_action = QAction("&Library", self)
-        lib_action.setShortcut(QKeySequence("Ctrl+1"))
-        lib_action.triggered.connect(lambda: self._switch_tab(0))
-        plat_action = QAction("&Platform", self)
-        plat_action.setShortcut(QKeySequence("Ctrl+2"))
-        plat_action.triggered.connect(lambda: self._switch_tab(1))
-        play_action = QAction("P&laylist", self)
-        play_action.setShortcut(QKeySequence("Ctrl+3"))
-        play_action.triggered.connect(lambda: self._switch_tab(2))
-        sett_action = QAction("&Settings", self)
-        sett_action.setShortcut(QKeySequence("Ctrl+4"))
-        sett_action.triggered.connect(lambda: self._switch_tab(3))
-        view_menu.addActions([lib_action, plat_action, play_action, sett_action])
+        for at, label in enumerate(_PAGES):
+            action = view_menu.addAction(label)
+            action.setShortcut(QKeySequence(f"Ctrl+{at + 1}"))
+            action.triggered.connect(lambda _=False, page=at: self._switch_tab(page))
 
         service_menu = menubar.addMenu("&Wallpapers")
         self.next_action = QAction("&Next Wallpaper", self)
@@ -1367,14 +1366,17 @@ class MainWindow(QMainWindow):
         self._library_tab.ratings_changed.connect(self._playlist_tab.show_ratings)
         self._library_tab.wallpaper_apply_requested.connect(self._on_quick_apply)
         self._library_tab.surprise_requested.connect(self._surprise)
-        self._platform_tab.wallpaper_selected.connect(self._preview.show_wallpaper)
-        self._platform_tab.wallpaper_apply_requested.connect(self._on_quick_apply)
+        if self._platform_tab:
+            self._platform_tab.wallpaper_selected.connect(self._preview.show_wallpaper)
+            self._platform_tab.wallpaper_apply_requested.connect(self._on_quick_apply)
+            # Downloaded → refresh the library.
+            self._platform_tab.wallpaper_downloaded.connect(self._on_download_complete)
+        else:
+            self._community_tab.workshop_wanted.connect(self._library_tab.open_workshop)
+            self._community_tab.create_wanted.connect(lambda: self._switch_tab(CREATE))
 
         # Right-click "Add to Playlist" in Library → playlist chooser.
         self._library_tab.add_to_playlist_requested.connect(self._on_add_to_playlist)
-
-        # Downloaded platform wallpaper → refresh local library.
-        self._platform_tab.wallpaper_downloaded.connect(self._on_download_complete)
 
         # Options saved → refresh the library card indicator.
         self._preview.options_changed.connect(self._library_tab.refresh_card_indicators)
@@ -1414,9 +1416,8 @@ class MainWindow(QMainWindow):
         self._stack.setCurrentIndex(index)
         self._tabs.setCurrentIndex(index)
 
-        # Hide preview panel when Playlist (2) or Settings (3) is active.
-        show_preview = index not in (2, 3)
-        self._splitter.widget(1).setVisible(show_preview)
+        has_wallpapers = index == LIBRARY or (index == COMMUNITY and self._platform_tab is not None)
+        self._splitter.widget(1).setVisible(has_wallpapers)
 
     # ------------------------------------------------------------------
     # Service menu actions
@@ -1495,7 +1496,7 @@ class MainWindow(QMainWindow):
             return
 
         if not playlists:
-            self._switch_tab(2)
+            self._switch_tab(PLAYLIST)
             self.statusBar().showMessage(
                 "No playlists yet — create one in the Playlist tab first.", 5000
             )
@@ -1665,7 +1666,7 @@ class MainWindow(QMainWindow):
             look_for_engine=self._look_for_engine,
             start_helper=self._start_helper,
             start_at_login=self._start_at_login,
-            open_library=lambda: self._switch_tab(0),
+            open_library=lambda: self._switch_tab(LIBRARY),
         )
 
     def _helper_answers(self) -> bool:

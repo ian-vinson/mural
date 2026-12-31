@@ -265,7 +265,9 @@ class WelcomeGuide(QDialog):
             f"<b>{escape(place)}</b>: {what}" for place, what in (
                 ("Library", "click a wallpaper, then <i>Set as Wallpaper</i>."),
                 ("Panel on the right", "the options of a wallpaper, and which monitor shows it."),
+                ("Create", "make wallpapers from your own pictures and videos."),
                 ("Playlist", "change wallpapers by themselves."),
+                ("Community", "isn't open yet."),
                 ("Settings", "pausing, picture quality and colours."),
                 ("Tray icon", "next wallpaper, pause, stop, mute, and closing Mural."),
             )

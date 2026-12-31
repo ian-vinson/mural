@@ -81,6 +81,8 @@ All notable changes to Mural are documented here.
 - CI: tests, ruff and a package build.
 
 ### Changed
+- The Platform tab is now called Community and says that it isn't open yet. Mural contacts no server for it. The tabs
+  are Library, Create, Playlist, Community and Settings, with Ctrl+1 to Ctrl+5.
 - The settings only show tools for colours and lights that are installed or switched on. "Show all tools" shows the rest.
 - The options of a wallpaper begin with size, speed and volume. Everything else is under "More", which stays open if
   it was left open and has a mark if something in it was changed.
