@@ -432,7 +432,7 @@ class _CardGrid(QWidget):
         self._cards: list[WallpaperCard] = []
         self._layout = QVBoxLayout(self)
         self._layout.setContentsMargins(0, 0, 0, 0)
-        self._layout.setSpacing(0)
+        self._layout.setSpacing(_CARD_SPACING)
         self._current_cols = 0
 
         # Single timer coalesces rapid add_card() calls and resize events.
@@ -450,13 +450,14 @@ class _CardGrid(QWidget):
 
     def clear_cards(self) -> None:
         """Remove all cards from the grid."""
-        self._relayout_timer.stop()
         for card in self._cards:
             card.setParent(None)  # type: ignore[arg-type]
             card.deleteLater()
         self._cards.clear()
         self._destroy_rows()
         self._current_cols = 0
+        # Without new cards nothing else gives up the height of the old ones.
+        self._relayout_timer.start()
 
     def schedule_relayout(self) -> None:
         """Request a deferred re-flow (safe to call from outside the grid)."""

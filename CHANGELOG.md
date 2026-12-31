@@ -41,6 +41,7 @@ All notable changes to Mural are documented here.
 - "Next" showed the same wallpaper again every other time, because Steam's folder was listed twice.
 - Folders added to the library were forgotten when Mural was closed.
 - Closing Mural while it waited for a server ended it with a crash.
+- The library had empty space below its last row, and its rows touched each other.
 - Filtering a large library froze the window for seconds, because every picture was loaded again.
 - Dropdown options saved the place in the list instead of the value.
 - An engine without live options was ended by the signal meant to update them.

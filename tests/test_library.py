@@ -291,3 +291,58 @@ def test_opening_pages_without_xdg_utils(monkeypatch):
     monkeypatch.setattr(workshop.subprocess, "run", _missing)
     monkeypatch.setattr(workshop.subprocess, "Popen", _missing)
     assert not workshop.open_page("5")
+
+
+def _grid_heights(tab):
+    """The least height of the grid, what its rows take with the space between them, and what is left below them."""
+    APP.processEvents()
+    grid = tab._grid
+    grid._relayout()
+    APP.processEvents()
+    grid._layout.activate()
+    rows = [grid._layout.itemAt(i).widget() for i in range(grid._layout.count())]
+    rows = [row for row in rows if row is not None]
+    count = len(rows)
+    needed = count * library_tab._CARD_H + (count - 1) * library_tab._CARD_SPACING
+    steps = {below.y() - above.y() for above, below in zip(rows, rows[1:])}
+    assert steps <= {library_tab._CARD_H + library_tab._CARD_SPACING}
+    return count, grid.minimumHeight(), needed, grid.minimumHeight() - (rows[-1].y() + rows[-1].height())
+
+
+@pytest.mark.parametrize("rows", [1, 2, 100])
+def test_grid_is_as_high_as_its_rows(tmp_path, rows):
+    tab = LibraryTab()
+    # so low that the grid scrolls and nothing stretches it
+    tab.resize(700, 120)
+    tab.show()
+    APP.processEvents()
+    tab._grid._relayout()
+    cols = tab._grid._current_cols
+    folder = _wallpaper(tmp_path, 1)
+    for number in range(rows * cols):
+        info = _classify_directory(folder)
+        info.name = f"{'even' if number % 2 else 'odd'} {number}"
+        tab._grid.add_card(WallpaperCard(info))
+
+    count, height, needed, below = _grid_heights(tab)
+    assert (count, height, below) == (rows, needed, 0)
+    tab.close()
+
+
+def test_grid_is_as_high_as_its_rows_after_filtering(tmp_path):
+    tab = _tab(tmp_path, *["Everyone"] * 30, *["Mature"] * 30)
+    tab.resize(700, 120)
+    tab.show()
+    before, height, needed, below = _grid_heights(tab)
+    assert (height, below) == (needed, 0)
+
+    tab._rating_boxes["Mature"].click()
+    after, height, needed, below = _grid_heights(tab)
+    assert after < before
+    assert (height, below) == (needed, 0)
+
+    # with nothing left there is nothing to scroll through either
+    tab._rating_boxes["Everyone"].click()
+    QTest.qWait(80)
+    assert _shown(tab) == [] and tab._grid.minimumHeight() == 0
+    tab.close()
