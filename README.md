@@ -9,9 +9,9 @@ required after install.
 
 Built for the Linux desktop Wallpaper Engine always refused to support.
 
-![Mural Library Tab](assets/screenshots/1.png)
+![Library](assets/screenshots/1.png)
 
-![Mural Community](assets/screenshots/2.png)
+![Create](assets/screenshots/2.png)
 
 ![Mural Playlist](assets/screenshots/3.png)
 
