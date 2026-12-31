@@ -7,6 +7,7 @@
 
 from __future__ import annotations
 
+import gc
 import json
 import os
 import time
@@ -322,3 +323,18 @@ def test_the_thread_outlives_its_owner(tmp_path, monkeypatch):
     shiboken6.delete(owner)
     assert shiboken6.isValid(maker)
     _until(lambda: ended and _ended(tmp_path))
+
+
+def test_a_thread_nobody_holds_is_not_thrown_away():
+    """Clicking from one wallpaper to the next replaced a busy one, and Mural crashed."""
+    class Slow(workers.Worker):
+        def run(self):
+            time.sleep(0.2)
+            done.append(True)
+
+    done = []
+    for _ in range(3):
+        Slow().start()
+    gc.collect()
+    _until(lambda: len(done) == 3)
+    _until(lambda: not workers._running)

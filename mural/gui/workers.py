@@ -18,13 +18,15 @@ import time
 import weakref
 from typing import Any
 
-from PySide6.QtCore import QThread
+from PySide6.QtCore import QThread, QTimer
 
 logger = logging.getLogger(__name__)
 
 _WAIT_MS = 1000
 
 _workers: weakref.WeakSet[Worker] = weakref.WeakSet()
+# Python would delete a thread nobody holds, and Qt ends the program if it was still working.
+_running: set[Worker] = set()
 
 
 class Worker(QThread):
@@ -33,6 +35,15 @@ class Worker(QThread):
     def __init__(self, *args: Any, **kwargs: Any) -> None:
         super().__init__(*args, **kwargs)
         _workers.add(self)
+        self.finished.connect(self._ended)
+
+    def start(self, *args: Any) -> None:
+        _running.add(self)
+        super().start(*args)
+
+    def _ended(self) -> None:
+        # Not in here, because letting go can delete this object.
+        QTimer.singleShot(0, lambda: _running.discard(self))
 
     def stop(self) -> None:
         """End soon. For threads that can."""
