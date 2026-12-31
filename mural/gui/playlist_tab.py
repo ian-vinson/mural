@@ -43,6 +43,7 @@ from PySide6.QtWidgets import (
 from mural.backend import transitions
 from mural.core import ratings
 from mural.gui import look
+from mural.gui.automation import title_of
 from mural.gui.monitors import MonitorBox
 from mural.gui.transition_picker import TransitionPicker, can_show_transitions
 from mural.gui.wallpaper_card import WallpaperInfo
@@ -443,9 +444,8 @@ class PlaylistTab(QWidget):
         self._update_wp_status(pl)
 
     def _add_wp_item(self, path: str, duration_minutes: int = 0) -> None:
-        name = Path(path).name
         icon = _load_icon(path)
-        item = QListWidgetItem(name)
+        item = QListWidgetItem()
         item.setData(Qt.ItemDataRole.UserRole, path)
         item.setData(Qt.ItemDataRole.UserRole + 1, duration_minutes)
         item.setToolTip(path)
@@ -455,11 +455,12 @@ class PlaylistTab(QWidget):
         self._show_rating(item)
 
     def _show_rating(self, item: QListWidgetItem) -> None:
-        """Say if the playlist leaves this wallpaper out."""
+        """Show the wallpaper's name, and if the playlist leaves it out."""
         path = item.data(Qt.ItemDataRole.UserRole)
         known = ratings.current()
         skipped = f"  (skipped, rated {known.of(path).name})" if known.hides(path) else ""
-        item.setText(Path(path).name + skipped)
+        gone = "" if Path(path).exists() else "  (not found)"
+        item.setText(title_of(path) + (gone or skipped))
 
     def show_ratings(self) -> None:
         """Look at the age ratings again."""

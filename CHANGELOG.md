@@ -83,6 +83,8 @@ All notable changes to Mural are documented here.
 - CI: tests, ruff and a package build.
 
 ### Changed
+- The search also finds tags, creators, Workshop numbers and links to the Workshop. The details show the Workshop number,
+  which used to be shown as the author. Playlists show names instead of numbers.
 - The Platform tab is now called Community and says that it isn't open yet. Mural contacts no server for it. The tabs
   are Library, Create, Playlist, Community and Settings, with Ctrl+1 to Ctrl+5.
 - The settings only show tools for colours and lights that are installed or switched on. "Show all tools" shows the rest.

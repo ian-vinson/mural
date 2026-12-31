@@ -35,6 +35,7 @@ import json
 import logging
 import os
 import re
+import unicodedata
 from collections.abc import Callable, Iterable
 from dataclasses import fields
 from pathlib import Path
@@ -94,6 +95,7 @@ _CARD_SPACING = 12
 _CARD_W = 200
 
 _DIGITS = re.compile(r"(\d+)")
+_WORKSHOP_LINK = re.compile(r"steamcommunity\.com/.*[?&]id=(\d+)")
 
 _CHIP = """
 QPushButton { background: palette(button); color: palette(button-text); border: 1px solid palette(mid);
@@ -185,6 +187,29 @@ def _in_order(info: WallpaperInfo, by: str, used: dict[str, float]) -> tuple:
         return name, info.path
     newest = (-info.arrived, name, info.path)
     return (-used.get(wallpaper_key(info.path), 0), *newest) if by == "used" else newest
+
+
+def _plain(text: str) -> str:
+    """Without capitals and accents."""
+    return "".join(c for c in unicodedata.normalize("NFKD", text.casefold()) if not unicodedata.combining(c))
+
+
+def finds(query: str, info: WallpaperInfo) -> bool:
+    """Whether *info* has every word of *query* in its name, tags, creator or Workshop number.
+
+    The link of a page in the Workshop counts as its number.
+    """
+    number = workshop.workshop_id(info.path)
+    known = _plain(" ".join((info.name, *info.tags, info.author)))
+    for word in _plain(query).split():
+        link = _WORKSHOP_LINK.search(word)
+        if link:
+            if link[1] != number:
+                return False
+        # Almost any short number is somewhere in all those long ones.
+        elif word not in known and not (len(word) >= 4 and number.startswith(word)):
+            return False
+    return True
 
 
 def _picture_of(path: Path) -> str | None:
@@ -341,7 +366,7 @@ def _parse_project_json(json_path: Path) -> dict:
             "name": name,
             "type": wtype,
             "resolution": resolution,
-            "author": data.get("author") or data.get("workshopid") or "",
+            "author": str(data.get("author") or data.get("creator") or ""),
             "tags": tags,
             "description": data.get("description") or "",
             "preview": data.get("preview") or "",
@@ -705,7 +730,7 @@ class LibraryTab(QWidget):
 
         # Search box
         self._search = QLineEdit()
-        self._search.setPlaceholderText("Search wallpapers…")
+        self._search.setPlaceholderText("Search names, tags, creators and Workshop numbers…")
         self._search.setClearButtonEnabled(True)
         self._search.setMinimumHeight(30)
         self._search.textChanged.connect(self._apply_filter)
@@ -1185,11 +1210,7 @@ class LibraryTab(QWidget):
             card_tags = {t.lower() for t in info.tags}
             if not all(t.lower() in card_tags for t in self._active_tags):
                 return False
-        # Search text
-        query = self._search.text().strip().lower()
-        if query and query not in info.name.lower():
-            return False
-        return True
+        return finds(self._search.text(), info)
 
     # ------------------------------------------------------------------
     # Card management

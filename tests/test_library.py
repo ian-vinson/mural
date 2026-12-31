@@ -340,3 +340,29 @@ def test_grid_is_as_high_as_its_rows_after_filtering(tmp_path):
     QTest.qWait(80)
     assert _shown(tab) == [] and tab._grid.minimumHeight() == 0
     tab.close()
+
+
+# --- searching ----------------------------------------------------------------
+
+
+@pytest.mark.parametrize(("query", "found"), [
+    ("", True), ("  ", True), ("quiet", True), ("HILLS quiet", True), ("cafe", True), ("café", True), ("nature", True),
+    ("quiet nature", True), ("quiet city", False), ("mira", True), ("8100", True), ("81002003", True), ("81002004", False),
+    ("2003", False), ("81", False), ("https://steamcommunity.com/sharedfiles/filedetails/?id=81002003", True),
+    ("https://steamcommunity.com/sharedfiles/filedetails/?id=8100200", False), ("81002003 nature", True),
+])
+def test_search(query, found):
+    info = library_tab.WallpaperInfo(
+        name="Quiet Hills Café", path="/s/431960/81002003", type="video", tags=["Nature", "Relaxing"], author="Mira Example")
+    assert library_tab.finds(query, info) is found
+
+
+def test_a_file_has_no_number():
+    assert not library_tab.finds("81002003", library_tab.WallpaperInfo(name="a", path="/w/81002003.mp4", type="video"))
+
+
+def test_a_number_is_no_creator(tmp_path):
+    file = tmp_path / "project.json"
+    for project, author in (({"workshopid": "123"}, ""), ({"author": "Mira"}, "Mira"), ({"creator": "Tom"}, "Tom")):
+        file.write_text(json.dumps(project))
+        assert library_tab._parse_project_json(file)["author"] == author

@@ -189,3 +189,16 @@ def test_a_playlist_shows_nothing_twice(tmp_path):
     tab._on_items_dropped([str(tmp_path / "a.png")])
     assert tab._wp_list.count() == 1
     assert core.AddAllToPlaylist("no such playlist", ["/w"]) == -1
+
+
+def test_a_playlist_shows_names(tmp_path):
+    core = _Core()
+    created = core.CreatePlaylist("Calm")
+    (tmp_path / "123").mkdir()
+    (tmp_path / "123/project.json").write_text('{"title": "Quiet Hills"}')
+    (tmp_path / "a picture.png").write_bytes(b"")
+    core.AddAllToPlaylist(created, [str(tmp_path / name) for name in ("123", "a picture.png", "456")])
+    tab = PlaylistTab(core_proxy=core)
+    tab._pl_list.setCurrentRow(0)
+    assert [tab._wp_list.item(row).text() for row in range(3)] == ["Quiet Hills", "a picture", "456  (not found)"]
+    assert tab._wp_list.item(0).toolTip().endswith("/123")

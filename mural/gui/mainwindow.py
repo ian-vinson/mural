@@ -103,7 +103,7 @@ from mural.gui.welcome import Checks, WelcomeGuide, is_new_user
 from mural.gui.window_size import WindowSize
 from mural.gui.workers import Worker
 from mural.utils.properties import resolve
-from mural.utils.workshop import wallpaper_key
+from mural.utils.workshop import wallpaper_key, workshop_id
 
 _MAP_MS = 2000
 _PREVIEW_MIN_W = 320
@@ -279,12 +279,13 @@ class _PreviewPanel(QWidget):
         layout.addWidget(self._rating_label)
 
         self._type_label  = _meta_row("Type:", "")
-        self._author_label = _meta_row("Author:", "")
+        self._author_label = _meta_row("Creator:", "")
+        self._number_label = _meta_row("Workshop number:", "")
         self._res_label   = _meta_row("Resolution:", "")
         self._size_label  = _meta_row("Size:", "")
         self._tags_label  = _meta_row("Tags:", "")
         self._desc_label  = _meta_row("Description:", "")
-        for lbl in (self._type_label, self._author_label,
+        for lbl in (self._type_label, self._author_label, self._number_label,
                     self._res_label, self._size_label, self._tags_label,
                     self._desc_label):
             meta_layout.addWidget(lbl)
@@ -412,7 +413,10 @@ class _PreviewPanel(QWidget):
         # Metadata labels
         self._name_label.setText(info.name or "Untitled")
         _set_meta(self._type_label, "Type:", info.type.capitalize())
-        _set_meta(self._author_label, "Author:", info.author or "—")
+        _set_meta(self._author_label, "Creator:", info.author or "not saved in the wallpaper")
+        number = workshop_id(info.path)
+        _set_meta(self._number_label, "Workshop number:", number)
+        self._number_label.setVisible(bool(number))
         _set_meta(self._res_label, "Resolution:", info.resolution or "—")
         _set_meta(self._size_label, "Size:", _fmt_size(info.file_size) if info.file_size else "—")
         _set_meta(self._rating_label, "Age rating:", "" if info.source == "platform" else _rating_text(info))
