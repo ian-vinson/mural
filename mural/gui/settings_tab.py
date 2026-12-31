@@ -39,7 +39,7 @@ from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
 
-from PySide6.QtCore import Qt, QSize, QTime, Signal
+from PySide6.QtCore import Qt, QSize, QTime, QTimer, Signal
 from PySide6.QtGui import QPixmap
 from PySide6.QtWidgets import (
     QButtonGroup,
@@ -60,7 +60,6 @@ from PySide6.QtWidgets import (
     QPlainTextEdit,
     QPushButton,
     QRadioButton,
-    QScrollArea,
     QSizePolicy,
     QSlider,
     QSpinBox,
@@ -75,6 +74,7 @@ from mural.backend import quality, steam, transitions
 from mural.backend.features import engine_problem
 from mural.backend.runner import DECODERS, RENDER_DEBUG_TYPES
 from mural.gui.automation import AutomationBox, WallpaperChooser, title_of
+from mural.gui.settings_pages import ALSO, SettingsPages
 from mural.gui.transition_picker import TransitionPicker, can_show_transitions
 
 _POWER_PRESETS = {
@@ -180,6 +180,44 @@ _DEFAULT_SETTINGS: dict[str, Any] = {
 }
 
 
+# The pages, in the order they are shown.
+GENERAL = "General"
+MONITORS = "Monitors"
+PAUSING = "Pausing"
+PICTURE = "Picture and Speed"
+CHANGING = "Changing Wallpapers"
+COLOURS = "Colours and Lights"
+DESKTOP = "Desktop"
+ADVANCED = "Advanced"
+
+_ON_PAGE: dict[str, tuple[str, ...]] = {
+    GENERAL: ("autostart", "mute_audio", "volume", "no_automute", "no_audio_processing", "fps_limit"),
+    MONITORS: ("screen_span", "monitor_assignments"),
+    PAUSING: (
+        "pause_on_battery", "on_display_sleep", "on_app_fullscreen", "fullscreen_pause",
+        "fullscreen_pause_only_active", "fullscreen_ignore_appids", "on_app_focused", "on_app_maximized",
+        "pause_app_list", "pause_on_vram_exhausted", "vram_threshold_mb",
+    ),
+    PICTURE: (*quality.DEFAULTS, "disable_particles", "disable_mouse", "disable_parallax", "video_hwaccel",
+              "process_priority"),
+    CHANGING: (
+        "transition", "transition_ms", "transition_pool", "playlist_interval_minutes", "time_schedule_enabled",
+        "time_schedule", "activity_sync_enabled", "activity_wallpapers",
+    ),
+    COLOURS: ("pywal_source", "openrgb_sync", "openrgb_color_source"),
+    DESKTOP: (
+        "plasma_desktop_integration", "show_now_playing", "mpris_to_wallpaper", "auto_sddm_update",
+        "screensaver_enabled", "screensaver_timeout_minutes",
+    ),
+    ADVANCED: (
+        "engine_path", "clamping", "fade_transition", "fade_duration_ms", "transition_mode", "render_debug",
+        "render_debug_type",
+    ),
+}
+_PAGE_OF = {key: page for page, keys in _ON_PAGE.items() for key in keys}
+_UNSAVED = "You have changes that aren't saved."
+
+
 def _schedule_preview_image(wallpaper_path: str) -> str | None:
     """Return a path to a preview image for *wallpaper_path*, or None."""
     p = Path(wallpaper_path)
@@ -253,6 +291,44 @@ def _service_is_enabled() -> bool:
 # Settings tab
 # ---------------------------------------------------------------------------
 
+def _form(title: str) -> tuple[QGroupBox, QFormLayout]:
+    """A group of settings, one in each row."""
+    box = QGroupBox(title)
+    form = QFormLayout(box)
+    form.setLabelAlignment(Qt.AlignmentFlag.AlignRight)
+    form.setFieldGrowthPolicy(QFormLayout.FieldGrowthPolicy.FieldsStayAtSizeHint)
+    form.setHorizontalSpacing(16)
+    form.setVerticalSpacing(8)
+    return box, form
+
+
+def _note(text: str) -> QLabel:
+    """A small explanation below a setting."""
+    label = QLabel(text)
+    label.setWordWrap(True)
+    label.setStyleSheet("color: #888; font-size: 11px;")
+    # In a form it would otherwise be as narrow as its longest word.
+    label.setMinimumWidth(420)
+    return label
+
+
+def _row(*widgets: QWidget) -> QHBoxLayout:
+    row = QHBoxLayout()
+    for widget in widgets:
+        row.addWidget(widget)
+    row.addStretch()
+    return row
+
+
+def _what_to_do() -> QComboBox:
+    """What wallpapers do while something else happens."""
+    combo = QComboBox()
+    combo.addItem("Keep running", "keep")
+    combo.addItem("Pause", "pause")
+    combo.addItem("Stop (free memory)", "stop")
+    return combo
+
+
 class SettingsTab(QWidget):
     """Application settings panel.
 
@@ -276,6 +352,13 @@ class SettingsTab(QWidget):
         self._populate_from_settings()
         self._refresh_monitors()
 
+        # What the page showed when it was last saved or loaded.
+        self._unchanged = self._values()
+        self._changed_pages: set[str] = set()
+        self._watch = QTimer(self)
+        self._watch.setInterval(400)
+        self._watch.timeout.connect(self._show_unsaved)
+
     # ------------------------------------------------------------------
     # UI construction
     # ------------------------------------------------------------------
@@ -285,38 +368,27 @@ class SettingsTab(QWidget):
         outer.setContentsMargins(0, 0, 0, 0)
         outer.setSpacing(0)
 
-        # Scrollable content area so the tab works at any window height.
-        scroll = QScrollArea()
-        scroll.setWidgetResizable(True)
-        scroll.setFrameShape(scroll.Shape.NoFrame)
-        outer.addWidget(scroll, 1)
-
-        content = QWidget()
-        scroll.setWidget(content)
-
-        layout = QVBoxLayout(content)
-        layout.setContentsMargins(16, 12, 16, 12)
-        layout.setSpacing(14)
-
-        layout.addWidget(self._build_monitors_section())
-        layout.addWidget(self._build_playback_section())
-        layout.addWidget(self._build_engine_section())
-        layout.addWidget(self._build_performance_section())
-        layout.addWidget(self._build_playlist_section())
-        layout.addWidget(self._build_schedule_section())
-        layout.addWidget(self._build_screensaver_section())
-        layout.addWidget(self._build_activities_section())
-        layout.addWidget(self._build_linux_integration_section())
         self._automation = AutomationBox(self._core)
-        layout.addWidget(self._automation)
-        layout.addWidget(self._build_app_rules_section())
-        layout.addWidget(self._build_library_section())
-        layout.addWidget(self._build_autostart_section())
-        layout.addWidget(self._build_hotkeys_section())
         self._dev_section = self._build_developer_section()
         self._dev_section.hide()
-        layout.addWidget(self._dev_section)
-        layout.addStretch()
+        self._pages = SettingsPages()
+        for name, groups in (
+            (GENERAL, (self._build_autostart_section(), self._build_sound_section(), self._build_frame_rate_section())),
+            (MONITORS, (self._build_monitors_section(), self._build_profiles_section())),
+            (PAUSING, (self._build_power_section(), self._build_other_apps_section(),
+                       self._build_app_rules_section(), self._build_memory_section())),
+            (PICTURE, (self._build_presets_section(), self._build_quality_section(),
+                       self._build_movement_section(), self._build_speed_section())),
+            (CHANGING, (self._build_transition_section(), self._build_playlist_section(),
+                        self._build_schedule_section(), self._automation, self._build_activities_section())),
+            (COLOURS, (self._build_pywal_section(), self._build_openrgb_section(), self._build_waybar_section())),
+            (DESKTOP, (self._build_icons_section(), self._build_now_playing_section(), self._build_hotkeys_section(),
+                       self._build_login_section(), self._build_screensaver_section())),
+            (ADVANCED, (self._build_engine_section(), self._build_textures_section(), self._build_older_section(),
+                        self._build_library_section(), self._dev_section)),
+        ):
+            self._pages.add(name, groups)
+        outer.addWidget(self._pages, 1)
 
         # Save / Reset bar pinned at the bottom.
         btn_bar = QHBoxLayout()
@@ -371,10 +443,12 @@ class SettingsTab(QWidget):
         detect_btn.clicked.connect(self._detect_monitors)
         layout.addWidget(detect_btn, alignment=Qt.AlignmentFlag.AlignLeft)
 
-        # ── Profiles ──
-        sep = QLabel("── Profiles ──")
-        sep.setStyleSheet("color: #666; font-size: 11px; padding-top: 6px;")
-        layout.addWidget(sep)
+        return box
+
+    def _build_profiles_section(self) -> QGroupBox:
+        box = QGroupBox("Profiles")
+        layout = QVBoxLayout(box)
+        layout.addWidget(_note("A profile remembers which wallpaper every monitor shows."))
 
         save_profile_btn = QPushButton("Save current as profile…")
         save_profile_btn.setFixedHeight(28)
@@ -454,7 +528,7 @@ class SettingsTab(QWidget):
 
         if not monitors:
             self._monitor_table.setRowCount(1)
-            placeholder = QTableWidgetItem("No monitors detected — start Core Service first")
+            placeholder = QTableWidgetItem("No monitors found. Is Mural's helper running?")
             placeholder.setForeground(Qt.GlobalColor.darkGray)
             self._monitor_table.setItem(0, 0, placeholder)
             self._monitor_table.setSpan(0, 0, 1, 4)
@@ -598,7 +672,7 @@ class SettingsTab(QWidget):
 
     def _on_save_profile(self) -> None:
         if not self._core:
-            self._status_label.setText("Core Service not connected")
+            self._status_label.setText("Mural's helper isn't running")
             return
         name, ok = QInputDialog.getText(self, "Save Profile", "Profile name:")
         if not ok or not name.strip():
@@ -677,92 +751,76 @@ class SettingsTab(QWidget):
             self._status_label.setText("Profile deleted")
 
     def _collect_monitor_assignments(self) -> dict[str, dict]:
-        """Read enabled state from the monitor table into a dict."""
-        assignments: dict[str, dict] = {}
+        """Read enabled state from the monitor table; monitors that aren't there now keep theirs."""
+        assignments: dict[str, dict] = dict(self._settings.get("monitor_assignments", {}))
         for row in range(self._monitor_table.rowCount()):
-            name_item = self._monitor_table.item(row, 0)
-            if not name_item or not name_item.text():
-                continue
-            name = name_item.text()
-            chk_widget = self._monitor_table.cellWidget(row, 2)
-            enabled = True
-            if chk_widget:
-                chk: QCheckBox | None = chk_widget.findChild(QCheckBox)
-                if chk:
-                    enabled = chk.isChecked()
-            assignments[name] = {"enabled": enabled}
+            cell = self._monitor_table.cellWidget(row, 2)
+            box = cell.findChild(QCheckBox) if cell else None
+            if box:  # otherwise it's the line that says there are none
+                assignments[box.property("monitorName")] = {"enabled": box.isChecked()}
         return assignments
 
     # ------------------------------------------------------------------
     # Playback section
     # ------------------------------------------------------------------
 
-    def _build_playback_section(self) -> QGroupBox:
-        box = QGroupBox("Playback")
-        form = QFormLayout(box)
-        form.setLabelAlignment(Qt.AlignmentFlag.AlignRight)
-        form.setHorizontalSpacing(16)
-        form.setVerticalSpacing(10)
+    def _build_sound_section(self) -> QGroupBox:
+        box, form = _form("Sound")
 
-        # FPS limit
-        fps_row = QHBoxLayout()
+        self._mute_chk = QCheckBox("Mute wallpapers")
+        form.addRow("", self._mute_chk)
+
+        self._volume_slider = QSlider(Qt.Orientation.Horizontal)
+        self._volume_slider.setRange(0, 100)
+        self._volume_slider.setValue(80)
+        self._volume_slider.setFixedWidth(160)
+        self._volume_label = QLabel("80")
+        self._volume_label.setFixedWidth(28)
+        self._volume_slider.valueChanged.connect(
+            lambda v: self._volume_label.setText(str(v))
+        )
+        form.addRow("Volume:", _row(self._volume_slider, self._volume_label))
+
+        self._no_automute_chk = QCheckBox("Keep playing when other apps play sound")
+        self._no_automute_chk.setProperty(ALSO, "automute")
+        form.addRow("", self._no_automute_chk)
+
+        self._no_audio_processing_chk = QCheckBox("Don't let wallpapers react to music")
+        self._no_audio_processing_chk.setProperty(ALSO, "disable audio processing")
+        form.addRow("", self._no_audio_processing_chk)
+        form.addRow("", _note("Saves some work for the processor. Wallpapers that move to music then stay still."))
+
+        self._mute_chk.toggled.connect(self._on_mute_toggled)
+        return box
+
+    def _build_frame_rate_section(self) -> QGroupBox:
+        box, form = _form("Smoothness")
         self._fps_spin = QSpinBox()
         self._fps_spin.setRange(0, 240)
         self._fps_spin.setValue(30)
         self._fps_spin.setSuffix(" fps")
-        self._fps_spin.setFixedWidth(90)
-        fps_row.addWidget(self._fps_spin)
-        fps_row.addWidget(QLabel("(0 = unlimited)"))
-        fps_row.addStretch()
-        form.addRow("FPS limit:", fps_row)
+        self._fps_spin.setFixedWidth(100)
+        self._fps_spin.setProperty(ALSO, "frame rate frames per second")
+        form.addRow("FPS limit:", _row(self._fps_spin, QLabel("(0 = unlimited)")))
+        form.addRow("", _note("More pictures per second look smoother, and need more power."))
+        return box
 
-        # Audio block
-        audio_widget = QWidget()
-        audio_layout = QVBoxLayout(audio_widget)
-        audio_layout.setContentsMargins(0, 0, 0, 0)
-        audio_layout.setSpacing(4)
-
-        self._mute_chk = QCheckBox("Mute wallpaper audio")
-        audio_layout.addWidget(self._mute_chk)
-
-        vol_row = QHBoxLayout()
-        vol_row.addWidget(QLabel("Volume:"))
-        self._volume_slider = QSlider(Qt.Orientation.Horizontal)
-        self._volume_slider.setRange(0, 100)
-        self._volume_slider.setValue(80)
-        self._volume_slider.setFixedWidth(120)
-        vol_row.addWidget(self._volume_slider)
-        self._volume_label = QLabel("80")
-        self._volume_label.setFixedWidth(28)
-        vol_row.addWidget(self._volume_label)
-        vol_row.addStretch()
-        self._volume_slider.valueChanged.connect(
-            lambda v: self._volume_label.setText(str(v))
-        )
-        audio_layout.addLayout(vol_row)
-
-        self._no_automute_chk = QCheckBox(
-            "Don't automute when other apps play audio"
-        )
-        audio_layout.addWidget(self._no_automute_chk)
-
-        self._no_audio_processing_chk = QCheckBox(
-            "Disable audio processing (disables audio-reactive features)"
-        )
-        audio_layout.addWidget(self._no_audio_processing_chk)
-
-        self._mute_chk.toggled.connect(self._on_mute_toggled)
-        form.addRow("Audio:", audio_widget)
-
-        # Battery
-        battery_row = QHBoxLayout()
+    def _build_power_section(self) -> QGroupBox:
+        box, form = _form("Battery and Display")
         self._battery_chk = QCheckBox("Pause when on battery")
-        battery_row.addWidget(self._battery_chk)
         self._battery_status_label = QLabel()
         self._battery_status_label.setStyleSheet("font-size: 11px; color: #888;")
-        battery_row.addWidget(self._battery_status_label)
-        battery_row.addStretch()
-        form.addRow("Battery:", battery_row)
+        form.addRow("Battery:", _row(self._battery_chk, self._battery_status_label))
+
+        self._on_display_sleep_combo = QComboBox()
+        self._on_display_sleep_combo.addItem("Stop (free memory)", "stop")
+        self._on_display_sleep_combo.addItem("Keep running", "keep")
+        form.addRow("Display asleep:", self._on_display_sleep_combo)
+        form.addRow("", _note("Wallpapers that were stopped start again when the display wakes up."))
+        return box
+
+    def _build_other_apps_section(self) -> QGroupBox:
+        box, form = _form("Other Apps")
 
         # Fullscreen pause block
         fs_widget = QWidget()
@@ -770,11 +828,8 @@ class SettingsTab(QWidget):
         fs_layout.setContentsMargins(0, 0, 0, 0)
         fs_layout.setSpacing(4)
 
-        self._on_app_fullscreen_combo = QComboBox()
-        self._on_app_fullscreen_combo.addItem("Keep running", "keep")
-        self._on_app_fullscreen_combo.addItem("Pause", "pause")
-        self._on_app_fullscreen_combo.addItem("Stop (free memory)", "stop")
-        fs_layout.addWidget(self._on_app_fullscreen_combo)
+        self._on_app_fullscreen_combo = _what_to_do()
+        fs_layout.addWidget(self._on_app_fullscreen_combo, alignment=Qt.AlignmentFlag.AlignLeft)
 
         self._fs_options_widget = QWidget()
         fs_opts = QVBoxLayout(self._fs_options_widget)
@@ -792,14 +847,15 @@ class SettingsTab(QWidget):
         fs_opts.addWidget(self._fs_all_radio)
         fs_opts.addWidget(self._fs_active_radio)
 
-        fs_opts.addWidget(QLabel("Except for these apps (one per line):"))
+        except_label = QLabel("Except for these apps (one per line):")
+        fs_opts.addWidget(except_label)
         self._fs_ignore_edit = QPlainTextEdit()
         self._fs_ignore_edit.setPlaceholderText("e.g.\n570\nmpv")
         self._fs_ignore_edit.setFixedHeight(58)
+        self._fs_ignore_edit.setTabChangesFocus(True)
+        except_label.setBuddy(self._fs_ignore_edit)
         fs_opts.addWidget(self._fs_ignore_edit)
-        hint = QLabel("The app's name, or its Steam App ID, e.g. 570 for Dota 2")
-        hint.setStyleSheet("font-size: 11px; color: #888;")
-        fs_opts.addWidget(hint)
+        fs_opts.addWidget(_note("The app's name, or its Steam App ID, e.g. 570 for Dota 2"))
 
         fs_layout.addWidget(self._fs_options_widget)
         self._on_app_fullscreen_combo.currentIndexChanged.connect(
@@ -807,91 +863,69 @@ class SettingsTab(QWidget):
                 self._on_app_fullscreen_combo.currentData() != "keep"
             )
         )
-        self._fs_options_widget.setEnabled(True)
-        form.addRow("Fullscreen:", fs_widget)
+        form.addRow("Fullscreen app:", fs_widget)
 
-        # Application behavior
-        app_behavior_lbl = QLabel("── Application Behavior ──")
-        app_behavior_lbl.setStyleSheet("color: #666; font-size: 11px; padding-top: 4px;")
-        form.addRow("", app_behavior_lbl)
-
-        self._on_app_focused_combo = QComboBox()
-        self._on_app_focused_combo.addItem("Keep running", "keep")
-        self._on_app_focused_combo.addItem("Pause", "pause")
-        self._on_app_focused_combo.addItem("Stop (free memory)", "stop")
-        form.addRow("Other app focused:", self._on_app_focused_combo)
-
-        self._on_app_maximized_combo = QComboBox()
-        self._on_app_maximized_combo.addItem("Keep running", "keep")
-        self._on_app_maximized_combo.addItem("Pause", "pause")
-        self._on_app_maximized_combo.addItem("Stop (free memory)", "stop")
+        self._on_app_focused_combo = _what_to_do()
+        form.addRow("Other app in use:", self._on_app_focused_combo)
+        self._on_app_focused_combo.setProperty(ALSO, "focused")
+        self._on_app_maximized_combo = _what_to_do()
         form.addRow("Other app maximized:", self._on_app_maximized_combo)
+        form.addRow("", _note("Works on KDE Plasma, and on X11 with xdotool installed."))
+        return box
 
-        app_behavior_note = QLabel(
-            "Works on KDE Plasma, and on X11 with xdotool installed."
-        )
-        app_behavior_note.setWordWrap(True)
-        app_behavior_note.setStyleSheet("color: #666; font-size: 10px;")
-        form.addRow("", app_behavior_note)
-
-        # Display sleep
-        self._on_display_sleep_combo = QComboBox()
-        self._on_display_sleep_combo.addItem("Stop (free memory)", "stop")
-        self._on_display_sleep_combo.addItem("Keep running", "keep")
-        form.addRow("Display asleep:", self._on_display_sleep_combo)
-
-        sleep_note = QLabel("Stops the wallpaper when the display sleeps to free video memory, and starts it again on wake.")
-        sleep_note.setWordWrap(True)
-        sleep_note.setStyleSheet("color: #666; font-size: 10px;")
-        form.addRow("", sleep_note)
-
-        self._disable_mouse_chk = QCheckBox("Disable mouse parallax effects")
+    def _build_movement_section(self) -> QGroupBox:
+        box, form = _form("Movement")
+        self._disable_mouse_chk = QCheckBox("Don't react to the mouse")
+        self._disable_mouse_chk.setProperty(ALSO, "disable mouse")
         form.addRow("Mouse:", self._disable_mouse_chk)
+        self._disable_parallax_chk = QCheckBox("Turn off the parallax effect (layers that shift for depth)")
+        self._disable_parallax_chk.setProperty(ALSO, "disable")
+        form.addRow("Depth:", self._disable_parallax_chk)
+        return box
 
-        self._disable_parallax_chk = QCheckBox("Disable parallax depth effect")
-        form.addRow("Parallax:", self._disable_parallax_chk)
-
-        self._transition_picker = TransitionPicker()
-        form.addRow("Transition:", self._transition_picker)
+    def _build_transition_section(self) -> QGroupBox:
+        box, form = _form("Transition")
         self._transition_form = form
+        self._transition_picker = TransitionPicker()
+        form.addRow("From one to the next:", self._transition_picker)
+        self._no_transitions_note = _note(
+            "Your engine can't show transitions. What it can do is on the Advanced page, under Older Engines."
+        )
+        form.addRow("", self._no_transitions_note)
+        form.setRowVisible(self._no_transitions_note, False)
+        return box
 
-        self._fade_transition_chk = QCheckBox("Fade transition when switching wallpapers")
+    def _build_older_section(self) -> QGroupBox:
+        """What was there before engines could show transitions."""
+        box, form = _form("Older Engines")
+        self._older_box = box
+
+        self._fade_transition_chk = QCheckBox("Fade to black while changing wallpapers")
+        self._fade_transition_chk.setProperty(ALSO, "transition")
         form.addRow("Fade:", self._fade_transition_chk)
 
-        fade_dur_row = QHBoxLayout()
         self._fade_duration_spin = QSpinBox()
         self._fade_duration_spin.setRange(50, 2000)
         self._fade_duration_spin.setValue(400)
         self._fade_duration_spin.setSuffix(" ms")
-        self._fade_duration_spin.setFixedWidth(90)
-        fade_dur_row.addWidget(self._fade_duration_spin)
-        fade_dur_row.addStretch()
-        form.addRow("Duration:", fade_dur_row)
-        self._fade_duration_row = fade_dur_row
+        self._fade_duration_spin.setFixedWidth(100)
+        form.addRow("Fade duration:", _row(self._fade_duration_spin))
 
         self._transition_mode_combo = QComboBox()
-        self._transition_mode_combo.addItem("Auto (detect compositor)", "auto")
-        self._transition_mode_combo.addItem("Sequential (KDE / KWin)", "sequential")
-        self._transition_mode_combo.addItem("Overlap (Hyprland / non-KDE)", "overlap")
-        self._transition_mode_combo.setFixedWidth(230)
-        form.addRow("Transition mode:", self._transition_mode_combo)
+        self._transition_mode_combo.addItem("Automatic", "auto")
+        self._transition_mode_combo.addItem("One after the other (KDE Plasma)", "sequential")
+        self._transition_mode_combo.addItem("Both at once (Hyprland and others)", "overlap")
+        self._transition_mode_combo.setProperty(ALSO, "transition mode sequential overlap")
+        form.addRow("Old and new wallpaper:", self._transition_mode_combo)
 
-        self._gapless_note = QLabel(
+        self._gapless_note = _note(
             "Not used: your engine changes wallpapers without a gap, so there is nothing to hide."
         )
-        self._gapless_note.setWordWrap(True)
-        self._gapless_note.setStyleSheet("color: #888; font-size: 11px;")
-        self._gapless_note.hide()
         form.addRow("", self._gapless_note)
-
-        self._transition_note = transition_note = QLabel(
-            "Auto uses sequential mode on KDE to prevent surface scan-line artifacts "
-            "caused by KWin holding the previous frame buffer."
-        )
-        transition_note.setWordWrap(True)
-        transition_note.setStyleSheet("color: #888; font-size: 11px;")
-        form.addRow("", transition_note)
-
+        self._transition_note = _note("On KDE Plasma, Automatic shows one after the other, which avoids stripes.")
+        form.addRow("", self._transition_note)
+        self._older_form = form
+        form.setRowVisible(self._gapless_note, False)
         return box
 
     def _on_mute_toggled(self, checked: bool) -> None:
@@ -955,7 +989,7 @@ class SettingsTab(QWidget):
         if problem:
             return problem
         self._set_engine_path(path)
-        self._settings["engine_path"] = path
+        self._settings["engine_path"] = self._unchanged["engine_path"] = path
         _save_settings({**_load_settings(), "engine_path": path})
         return ""
 
@@ -971,36 +1005,28 @@ class SettingsTab(QWidget):
         self._engine_path_note.setVisible(bool(problem))
         return not problem
 
-    def _build_performance_section(self) -> QGroupBox:
-        box = QGroupBox("Performance")
+    def _build_presets_section(self) -> QGroupBox:
+        box = QGroupBox("Presets")
         layout = QVBoxLayout(box)
+        buttons = [QPushButton(label) for label in _POWER_PRESETS]
+        for button, preset in zip(buttons, _POWER_PRESETS.values(), strict=True):
+            button.clicked.connect(lambda _checked=False, p=preset: self._apply_preset(p))
+        layout.addLayout(_row(*buttons))
+        layout.addWidget(_note(
+            "Fills in frame rate, sound, pausing for fullscreen apps, picture quality and particles at once. "
+            "Nothing changes until you click Save."
+        ))
+        return box
 
-        # Power-profile preset buttons
-        preset_row = QHBoxLayout()
-        preset_row.addWidget(QLabel("Presets:"))
-        _btn_style = (
-            "QPushButton { border: 1px solid #555; border-radius: 3px; "
-            "padding: 2px 10px; font-size: 11px; background: transparent; } "
-            "QPushButton:hover { border-color: #888; background: #2a2a2a; }"
-        )
-        for label, preset in _POWER_PRESETS.items():
-            btn = QPushButton(label)
-            btn.setFixedHeight(24)
-            btn.setStyleSheet(_btn_style)
-            btn.clicked.connect(lambda _checked=False, p=preset: self._apply_preset(p))
-            preset_row.addWidget(btn)
-        preset_row.addStretch()
-        layout.addLayout(preset_row)
-
+    def _build_quality_section(self) -> QGroupBox:
+        box, form = _form("Picture Quality")
         self._quality_combo = QComboBox()
         self._quality_combo.addItems([*quality.PROFILES, _CUSTOM_QUALITY])
         # only a sign that the settings below are none of the profiles
         self._quality_combo.model().item(len(quality.PROFILES)).setEnabled(False)
         self._quality_combo.textActivated.connect(self._on_quality_profile)
-
-        quality_form = QFormLayout()
-        quality_form.setFieldGrowthPolicy(QFormLayout.FieldGrowthPolicy.FieldsStayAtSizeHint)
-        quality_form.addRow("Picture quality:", self._quality_combo)
+        form.addRow("All together:", self._quality_combo)
+        self._quality_combo.setProperty(ALSO, "picture quality profile low medium high ultra")
         self._quality_combos: dict[str, QComboBox] = {}
         for setting, (label, levels, hint) in _QUALITY_CHOICES.items():
             combo = QComboBox()
@@ -1008,100 +1034,64 @@ class SettingsTab(QWidget):
                 combo.addItem(text, value)
             combo.setToolTip(hint)
             combo.currentIndexChanged.connect(self._show_quality_profile)
-            quality_form.addRow(label, combo)
+            form.addRow(label, combo)
             self._quality_combos[setting] = combo
-        layout.addLayout(quality_form)
 
-        quality_note = QLabel("Only for scenes, not for videos and web wallpapers. Saving a change restarts the wallpapers.")
-        quality_note.setStyleSheet("color: #888; font-size: 11px;")
-        quality_note.setWordWrap(True)
-        layout.addWidget(quality_note)
+        self._disable_particles_chk = QCheckBox("Turn off particles (rain, snow, sparks)")
+        self._disable_particles_chk.setProperty(ALSO, "disable particle effects")
+        form.addRow("Particles:", self._disable_particles_chk)
 
-        self._engine_label = QLabel()
-        self._engine_label.setStyleSheet("color: #888; font-size: 11px;")
-        self._engine_label.setWordWrap(True)
-        layout.addWidget(self._engine_label)
+        form.addRow("", _note(
+            "Only for scenes, not for videos and web wallpapers. Saving a change restarts the wallpapers."
+        ))
+        self._engine_label = _note("")
+        form.addRow("", self._engine_label)
+        self._show_quality(quality.DEFAULTS)
+        return box
 
-        self._disable_particles_chk = QCheckBox("Disable particle effects")
-        layout.addWidget(self._disable_particles_chk)
+    def _build_speed_section(self) -> QGroupBox:
+        box, form = _form("Speed")
+        self._video_hwaccel_combo = QComboBox()
+        self._video_hwaccel_combo.addItem("Automatic", "auto")
+        self._video_hwaccel_combo.addItem("NVIDIA graphics card (NVDEC)", "nvdec")
+        self._video_hwaccel_combo.addItem("Intel or AMD graphics card (VAAPI)", "vaapi")
+        self._video_hwaccel_combo.addItem("Processor only", "disabled")
+        self._video_hwaccel_combo.setProperty(ALSO, "hardware acceleration nvdec vaapi")
+        form.addRow("Videos are decoded by:", self._video_hwaccel_combo)
+        form.addRow("", _note("Automatic is right for most PCs."))
 
-        priority_row = QHBoxLayout()
-        priority_row.addWidget(QLabel("Process priority:"))
         self._process_priority_combo = QComboBox()
         self._process_priority_combo.addItem("Normal", "normal")
-        self._process_priority_combo.addItem("Below normal (nice +5)", "below_normal")
-        self._process_priority_combo.addItem("Idle (nice +10)", "idle")
-        priority_row.addWidget(self._process_priority_combo)
-        priority_row.addStretch()
-        layout.addLayout(priority_row)
-        prio_note = QLabel("Lower priority reduces Mural's impact on game and app performance.")
-        prio_note.setStyleSheet("font-size: 11px; color: #888;")
-        layout.addWidget(prio_note)
+        self._process_priority_combo.addItem("Lower", "below_normal")
+        self._process_priority_combo.addItem("Lowest", "idle")
+        self._process_priority_combo.setProperty(ALSO, "process priority nice")
+        form.addRow("Priority of wallpapers:", self._process_priority_combo)
+        form.addRow("", _note("If lower, games and other apps come first when the processor is busy."))
+        return box
 
-        # GPU Memory / VRAM exhaustion pause
-        self._pause_on_vram_chk = QCheckBox("Pause when VRAM is low")
-        layout.addWidget(self._pause_on_vram_chk)
-
-        vram_threshold_row = QHBoxLayout()
-        vram_threshold_row.addSpacing(20)
-        vram_threshold_row.addWidget(QLabel("Free VRAM threshold:"))
+    def _build_memory_section(self) -> QGroupBox:
+        box, form = _form("Graphics Memory")
+        self._pause_on_vram_chk = QCheckBox("Pause when graphics memory (VRAM) runs low")
+        form.addRow("", self._pause_on_vram_chk)
         self._vram_threshold_spin = QSpinBox()
         self._vram_threshold_spin.setRange(64, 4096)
         self._vram_threshold_spin.setSuffix(" MiB")
         self._vram_threshold_spin.setFixedWidth(110)
-        vram_threshold_row.addWidget(self._vram_threshold_spin)
-        vram_threshold_row.addStretch()
-        layout.addLayout(vram_threshold_row)
         self._pause_on_vram_chk.toggled.connect(self._vram_threshold_spin.setEnabled)
+        form.addRow("When less is free than:", _row(self._vram_threshold_spin))
+        self._gpu_info_label = _note("")
+        form.addRow("", self._gpu_info_label)
+        return box
 
-        self._gpu_info_label = QLabel("GPU: click Save to detect")
-        self._gpu_info_label.setStyleSheet("font-size: 11px; color: #888;")
-        layout.addWidget(self._gpu_info_label)
-
-        # Video decoding (hardware acceleration)
-        hwaccel_row = QHBoxLayout()
-        hwaccel_row.addWidget(QLabel("Video decoding:"))
-        self._video_hwaccel_combo = QComboBox()
-        self._video_hwaccel_combo.addItem("Auto (let mpv decide)", "auto")
-        self._video_hwaccel_combo.addItem("NVDEC (NVIDIA)", "nvdec")
-        self._video_hwaccel_combo.addItem("VAAPI (Intel/AMD)", "vaapi")
-        self._video_hwaccel_combo.addItem("Disabled (software only)", "disabled")
-        hwaccel_row.addWidget(self._video_hwaccel_combo)
-        hwaccel_row.addStretch()
-        layout.addLayout(hwaccel_row)
-        hwaccel_note = QLabel("What decodes video wallpapers. Auto is right for most PCs. NVDEC only works with NVIDIA cards.")
-        hwaccel_note.setStyleSheet("font-size: 11px; color: #888;")
-        layout.addWidget(hwaccel_note)
-
-        # Advanced collapsible group
-        adv_toggle = QPushButton("▶ Advanced")
-        adv_toggle.setFlat(True)
-        adv_toggle.setStyleSheet(
-            "QPushButton { font-size: 11px; color: #aaa; text-align: left;"
-            " padding: 0; border: none; background: transparent; }"
-            "QPushButton:hover { color: #ddd; }"
-        )
-        adv_toggle.setCursor(Qt.CursorShape.PointingHandCursor)
-        layout.addWidget(adv_toggle)
-
-        self._adv_widget = QWidget()
-        adv_form = QFormLayout(self._adv_widget)
-        adv_form.setContentsMargins(8, 0, 0, 0)
-        adv_form.setVerticalSpacing(6)
+    def _build_textures_section(self) -> QGroupBox:
+        box, form = _form("Textures")
         self._clamping_combo = QComboBox()
         self._clamping_combo.addItems(["clamp", "border", "repeat"])
-        adv_form.addRow("Texture clamping:", self._clamping_combo)
-        self._adv_widget.hide()
-        layout.addWidget(self._adv_widget)
-
-        def _toggle_adv() -> None:
-            visible = not self._adv_widget.isVisible()
-            self._adv_widget.setVisible(visible)
-            adv_toggle.setText(("▼" if visible else "▶") + " Advanced")
-
-        adv_toggle.clicked.connect(_toggle_adv)
-
-        self._show_quality(quality.DEFAULTS)
+        form.addRow("Texture clamping:", self._clamping_combo)
+        form.addRow("", _note(
+            "What is drawn beyond the edge of a picture: its last pixels (clamp), nothing (border) or the picture "
+            "again (repeat). Only change it if a wallpaper has wrong edges."
+        ))
         return box
 
     def _apply_preset(self, preset: dict) -> None:
@@ -1145,7 +1135,7 @@ class SettingsTab(QWidget):
     # ------------------------------------------------------------------
 
     def _build_playlist_section(self) -> QGroupBox:
-        box = QGroupBox("Playlist / Auto-Rotate")
+        box = QGroupBox("Change Regularly")
         form = QFormLayout(box)
         form.setLabelAlignment(Qt.AlignmentFlag.AlignRight)
         form.setHorizontalSpacing(16)
@@ -1158,13 +1148,13 @@ class SettingsTab(QWidget):
         self._playlist_spin.setSuffix(" min")
         self._playlist_spin.setFixedWidth(90)
         interval_row.addWidget(self._playlist_spin)
-        interval_row.addWidget(QLabel("(0 = disabled)"))
+        interval_row.addWidget(QLabel("(0 = off)"))
         interval_row.addStretch()
-        form.addRow("Rotate every:", interval_row)
+        form.addRow("Change every:", interval_row)
+        self._playlist_spin.setProperty(ALSO, "rotate interval playlist")
 
         note = QLabel(
-            "When enabled, Mural picks a random wallpaper from your library at each interval.\n"
-            "Full playlist editor coming in a later release."
+            "For playlists without a time of their own. Choose their wallpapers and monitors on the Playlist page."
         )
         note.setWordWrap(True)
         note.setStyleSheet("color: #888; font-size: 11px;")
@@ -1180,7 +1170,7 @@ class SettingsTab(QWidget):
     def _refresh_playlist_status(self) -> None:
         """Query the Core Service for the current playlist status and update the label."""
         if not self._core:
-            self._playlist_status_label.setText("Core Service not connected")
+            self._playlist_status_label.setText("Mural's helper isn't running")
             return
         try:
             data = json.loads(self._core.GetPlaylistStatus())
@@ -1214,7 +1204,7 @@ class SettingsTab(QWidget):
         outer = QVBoxLayout(box)
         outer.setSpacing(8)
 
-        self._sched_enabled_chk = QCheckBox("Enable time of day scheduling")
+        self._sched_enabled_chk = QCheckBox("Change with the time of day")
         self._sched_enabled_chk.toggled.connect(self._on_sched_enabled_changed)
         outer.addWidget(self._sched_enabled_chk)
 
@@ -1373,10 +1363,19 @@ class SettingsTab(QWidget):
 
         return box
 
+    def _collect_activity_wallpapers(self) -> dict[str, str]:
+        """The wallpaper of each activity; activities that aren't shown keep theirs."""
+        chosen = dict(self._settings.get("activity_wallpapers", {}))
+        for row in self._activity_rows:
+            chosen.pop(row["activity_id"], None)
+            if row.get("path"):
+                chosen[row["activity_id"]] = row["path"]
+        return chosen
+
     def _refresh_activities(self) -> None:
         """Query GetActivities() and rebuild per-activity wallpaper picker rows."""
         if not self._core:
-            self._activities_status_label.setText("Core Service not connected")
+            self._activities_status_label.setText("Mural's helper isn't running")
             return
         try:
             raw = self._core.GetActivities()
@@ -1472,25 +1471,21 @@ class SettingsTab(QWidget):
     # Linux Integration section
     # ------------------------------------------------------------------
 
-    def _build_linux_integration_section(self) -> QGroupBox:
-        box = QGroupBox("Linux Integration")
-        form = QFormLayout(box)
-        form.setLabelAlignment(Qt.AlignmentFlag.AlignRight)
-        form.setHorizontalSpacing(16)
-        form.setVerticalSpacing(10)
-
+    def _build_icons_section(self) -> QGroupBox:
+        box, form = _form("Desktop Icons")
         self._plasma_desktop_chk = QCheckBox("Show desktop icons in front of the wallpaper")
-        form.addRow("Plasma desktop:", self._plasma_desktop_chk)
-        self._plasma_desktop_note = QLabel()
-        self._plasma_desktop_note.setWordWrap(True)
-        self._plasma_desktop_note.setStyleSheet("color: #888; font-size: 11px;")
+        form.addRow("KDE Plasma:", self._plasma_desktop_chk)
+        self._plasma_desktop_note = _note("")
         form.addRow("", self._plasma_desktop_note)
+        return box
 
+    def _build_pywal_section(self) -> QGroupBox:
+        box, form = _form("Terminal Colours (pywal)")
         self._pywal_source_combo = QComboBox()
-        self._pywal_source_combo.addItem("Disabled", userData="disabled")
+        self._pywal_source_combo.addItem("Off", userData="disabled")
         self._pywal_source_combo.addItem("Primary monitor only", userData="primary")
-        self._pywal_source_combo.addItem("Any monitor change", userData="last")
-        form.addRow("Pywal source:", self._pywal_source_combo)
+        self._pywal_source_combo.addItem("Last monitor that changed", userData="last")
+        form.addRow("Match colours to:", self._pywal_source_combo)
 
         pywal_status = QLabel()
         if shutil.which("wal"):
@@ -1529,34 +1524,24 @@ class SettingsTab(QWidget):
         form.addRow("", setup_toggle)
         form.addRow("", self._pywal_guide)
 
-        # MPRIS now playing
-        form.addRow(QLabel(""))  # spacer
-        mpris_header = QLabel("<b>MPRIS Now Playing</b>")
-        mpris_header.setStyleSheet("font-size: 12px; color: #ccc;")
-        form.addRow("", mpris_header)
+        return box
 
-        self._show_now_playing_chk = QCheckBox("Show now playing info in preview panel")
+    def _build_now_playing_section(self) -> QGroupBox:
+        box, form = _form("Music")
+        self._show_now_playing_chk = QCheckBox("Show what is playing next to the preview")
+        self._show_now_playing_chk.setProperty(ALSO, "mpris now playing")
         form.addRow("", self._show_now_playing_chk)
-
-        self._mpris_to_wallpaper_chk = QCheckBox(
-            "Pass media metadata to wallpaper properties"
-        )
+        self._mpris_to_wallpaper_chk = QCheckBox("Tell wallpapers which song is playing")
+        self._mpris_to_wallpaper_chk.setProperty(ALSO, "mpris media metadata")
         form.addRow("", self._mpris_to_wallpaper_chk)
+        form.addRow("", _note(
+            "Only for wallpapers with the properties mediametadata_title or mediametadata_artist."
+        ))
+        return box
 
-        mpris_note = QLabel(
-            "Requires the wallpaper to define mediametadata_title / mediametadata_artist properties."
-        )
-        mpris_note.setWordWrap(True)
-        mpris_note.setStyleSheet("font-size: 11px; color: #666; padding-left: 8px;")
-        form.addRow("", mpris_note)
-
-        # OpenRGB sync
-        form.addRow(QLabel(""))  # spacer
-        rgb_header = QLabel("<b>OpenRGB Sync</b>")
-        rgb_header.setStyleSheet("font-size: 12px; color: #ccc;")
-        form.addRow("", rgb_header)
-
-        self._openrgb_sync_chk = QCheckBox("Sync RGB lighting to wallpaper colors")
+    def _build_openrgb_section(self) -> QGroupBox:
+        box, form = _form("Lights (OpenRGB)")
+        self._openrgb_sync_chk = QCheckBox("Match the lights in your PC to the wallpaper")
         form.addRow("", self._openrgb_sync_chk)
 
         self._openrgb_status_label = QLabel()
@@ -1565,21 +1550,19 @@ class SettingsTab(QWidget):
 
         self._openrgb_color_source_combo = QComboBox()
         self._openrgb_color_source_combo.addItems(["dominant", "secondary", "tertiary", "average"])
-        form.addRow("Color source:", self._openrgb_color_source_combo)
+        form.addRow("Colour:", self._openrgb_color_source_combo)
 
-        test_rgb_btn = QPushButton("Test RGB")
+        test_rgb_btn = QPushButton("Test Lights")
         test_rgb_btn.setFixedHeight(26)
         test_rgb_btn.clicked.connect(self._on_test_rgb)
         form.addRow("", test_rgb_btn)
 
         self._refresh_openrgb_status()
 
-        # ── Waybar ──
-        form.addRow(QLabel(""))
-        wb_header = QLabel("<b>Waybar</b>")
-        wb_header.setStyleSheet("font-size: 12px; color: #ccc;")
-        form.addRow("", wb_header)
+        return box
 
+    def _build_waybar_section(self) -> QGroupBox:
+        box, form = _form("Waybar")
         self._waybar_status_label = QLabel()
         self._waybar_status_label.setStyleSheet("font-size: 11px;")
         form.addRow("Status:", self._waybar_status_label)
@@ -1605,8 +1588,8 @@ class SettingsTab(QWidget):
         form.addRow("", wb_btn_row)
 
         wb_info = QLabel(
-            "The module shows your current wallpaper name with a colored dot matching "
-            "its dominant color. Updates every 5 seconds."
+            "The module shows your current wallpaper name with a coloured dot matching "
+            "its main colour. Updates every 5 seconds."
         )
         wb_info.setWordWrap(True)
         wb_info.setStyleSheet("font-size: 11px; color: #888; padding-left: 8px;")
@@ -1621,7 +1604,7 @@ class SettingsTab(QWidget):
             self._openrgb_status_label.setStyleSheet("font-size: 11px; color: #00C853;")
         else:
             self._openrgb_status_label.setText(
-                "OpenRGB not running — enable SDK server in OpenRGB settings"
+                "OpenRGB isn't running, or its SDK server is off. You can turn that on in OpenRGB."
             )
             self._openrgb_status_label.setStyleSheet("font-size: 11px; color: #888;")
 
@@ -1702,73 +1685,48 @@ class SettingsTab(QWidget):
     # Screensaver section
     # ------------------------------------------------------------------
 
+    def _build_login_section(self) -> QGroupBox:
+        box, form = _form("Login Screen (SDDM)")
+        form.addRow("", _note("Only works if SDDM is the program that shows your login screen."))
+        self._auto_sddm_update_chk = QCheckBox("Update the login screen's picture whenever the screen locks")
+        self._auto_sddm_update_chk.setProperty(ALSO, "sddm lock screen auto-update")
+        form.addRow("", self._auto_sddm_update_chk)
+        form.addRow("", _note(
+            "Mural takes a picture of your wallpaper and makes it the login screen's background. "
+            "This asks for your password."
+        ))
+        self._sddm_lock_status_label = _note("Not yet captured")
+        form.addRow("Last picture:", self._sddm_lock_status_label)
+
+        capture_btn = QPushButton("Take Picture Now")
+        capture_btn.clicked.connect(self._on_capture_sddm_now)
+        sddm_btn = QPushButton("Set as Login Background…")
+        sddm_btn.clicked.connect(self._on_set_sddm_background)
+        self._sddm_copy_cmd: str = ""
+        self._sddm_copy_btn = QPushButton("Copy Command")
+        self._sddm_copy_btn.hide()
+        self._sddm_copy_btn.clicked.connect(self._on_copy_sddm_cmd)
+        form.addRow("", _row(capture_btn, sddm_btn, self._sddm_copy_btn))
+        self._login_status_label = _note("")
+        form.addRow("", self._login_status_label)
+        return box
+
     def _build_screensaver_section(self) -> QGroupBox:
-        box = QGroupBox("Screensaver")
-        form = QFormLayout(box)
-        form.setLabelAlignment(Qt.AlignmentFlag.AlignRight)
-        form.setHorizontalSpacing(16)
-        form.setVerticalSpacing(10)
-
-        self._screensaver_enabled_chk = QCheckBox("Enable as KDE screensaver")
-        form.addRow("Screensaver:", self._screensaver_enabled_chk)
-
+        box, form = _form("Screensaver")
+        warning = QLabel("Doesn't work on Plasma 6.")
+        form.addRow("", warning)
+        self._screensaver_enabled_chk = QCheckBox("Use the wallpaper as KDE's screensaver")
+        form.addRow("", self._screensaver_enabled_chk)
         self._screensaver_timeout_spin = QSpinBox()
         self._screensaver_timeout_spin.setRange(1, 120)
         self._screensaver_timeout_spin.setSuffix(" min")
-        self._screensaver_timeout_spin.setFixedWidth(90)
-        form.addRow("Delay:", self._screensaver_timeout_spin)
-
-        self._auto_sddm_update_chk = QCheckBox(
-            "Auto-update SDDM login screen when display locks"
-        )
-        form.addRow("", self._auto_sddm_update_chk)
-
-        sddm_info = QLabel(
-            "When your screen locks, Mural captures a still frame of your current "
-            "wallpaper and sets it as the SDDM login background. "
-            "Requires polkit authentication."
-        )
-        sddm_info.setWordWrap(True)
-        sddm_info.setStyleSheet("font-size: 11px; color: #888; padding-left: 8px;")
-        form.addRow("", sddm_info)
-
-        self._sddm_lock_status_label = QLabel("Not yet captured")
-        self._sddm_lock_status_label.setStyleSheet("font-size: 11px; color: #888;")
-        form.addRow("Lock snapshot:", self._sddm_lock_status_label)
-
-        capture_btn = QPushButton("Capture SDDM Screenshot Now")
-        capture_btn.setFixedHeight(26)
-        capture_btn.clicked.connect(self._on_capture_sddm_now)
-        form.addRow("", capture_btn)
-
-        btn_row = QHBoxLayout()
-        install_btn = QPushButton("Install KDE Screensaver")
-        install_btn.setFixedHeight(26)
+        self._screensaver_timeout_spin.setFixedWidth(100)
+        form.addRow("Start after:", _row(self._screensaver_timeout_spin))
+        install_btn = QPushButton("Install Screensaver")
         install_btn.clicked.connect(self._on_install_screensaver)
-        btn_row.addWidget(install_btn)
-
-        sddm_btn = QPushButton("Set SDDM Background")
-        sddm_btn.setFixedHeight(26)
-        sddm_btn.clicked.connect(self._on_set_sddm_background)
-        btn_row.addWidget(sddm_btn)
-        btn_row.addStretch()
-        form.addRow("", btn_row)
-
-        self._screensaver_status_label = QLabel()
-        self._screensaver_status_label.setWordWrap(True)
-        self._screensaver_status_label.setStyleSheet("font-size: 11px; color: #888;")
+        form.addRow("", _row(install_btn))
+        self._screensaver_status_label = _note("")
         form.addRow("", self._screensaver_status_label)
-
-        self._sddm_copy_cmd: str = ""
-        copy_row = QHBoxLayout()
-        self._sddm_copy_btn = QPushButton("Copy sudo command")
-        self._sddm_copy_btn.setFixedHeight(24)
-        self._sddm_copy_btn.hide()
-        self._sddm_copy_btn.clicked.connect(self._on_copy_sddm_cmd)
-        copy_row.addWidget(self._sddm_copy_btn)
-        copy_row.addStretch()
-        form.addRow("", copy_row)
-
         return box
 
     @staticmethod
@@ -1793,7 +1751,7 @@ class SettingsTab(QWidget):
     def _on_capture_sddm_now(self) -> None:
         """Trigger an immediate SDDM screenshot via the Core Service."""
         if not self._core:
-            self._sddm_lock_status_label.setText("Core Service not connected")
+            self._sddm_lock_status_label.setText("Mural's helper isn't running")
             self._sddm_lock_status_label.setStyleSheet("font-size: 11px; color: #FF5252;")
             return
         self._sddm_lock_status_label.setText("Capturing…")
@@ -1843,7 +1801,7 @@ class SettingsTab(QWidget):
 
         binary = find_lwe_binary()
         if not binary:
-            self._screensaver_status_label.setText("lwe binary not found.")
+            self._login_status_label.setText("The engine is missing.")
             return
 
         wallpaper = ""
@@ -1856,14 +1814,14 @@ class SettingsTab(QWidget):
                 pass
 
         if not wallpaper:
-            self._screensaver_status_label.setText("No wallpaper currently active.")
+            self._login_status_label.setText("No wallpaper currently active.")
             return
 
         output_dir = Path("~/.local/share/mural").expanduser()
         output_dir.mkdir(parents=True, exist_ok=True)
         output_path = output_dir / "sddm_background.jpg"
-        self._screensaver_status_label.setText("Capturing screenshot…")
-        self._screensaver_status_label.setStyleSheet("font-size: 11px; color: #888;")
+        self._login_status_label.setText("Capturing screenshot…")
+        self._login_status_label.setStyleSheet("font-size: 11px; color: #888;")
         self._sddm_copy_btn.hide()
 
         def _worker() -> None:
@@ -1886,23 +1844,23 @@ class SettingsTab(QWidget):
                         self._sddm_copy_btn.show()
                     else:
                         msg = f"Saved: {output_path}\n(SDDM theme not detected — copy manually)"
-                    self._screensaver_status_label.setText(msg)
-                    self._screensaver_status_label.setStyleSheet(
+                    self._login_status_label.setText(msg)
+                    self._login_status_label.setStyleSheet(
                         "font-size: 11px; color: #00C853;"
                     )
                 else:
-                    self._screensaver_status_label.setText("Screenshot failed.")
-                    self._screensaver_status_label.setStyleSheet(
+                    self._login_status_label.setText("Screenshot failed.")
+                    self._login_status_label.setStyleSheet(
                         "font-size: 11px; color: #FF5252;"
                     )
             except _sp.TimeoutExpired:
-                self._screensaver_status_label.setText("Screenshot timed out.")
-                self._screensaver_status_label.setStyleSheet(
+                self._login_status_label.setText("Screenshot timed out.")
+                self._login_status_label.setStyleSheet(
                     "font-size: 11px; color: #FF5252;"
                 )
             except Exception as exc:
-                self._screensaver_status_label.setText(f"Error: {exc}")
-                self._screensaver_status_label.setStyleSheet(
+                self._login_status_label.setText(f"Error: {exc}")
+                self._login_status_label.setStyleSheet(
                     "font-size: 11px; color: #FF5252;"
                 )
 
@@ -1912,8 +1870,8 @@ class SettingsTab(QWidget):
         if self._sddm_copy_cmd:
             from PySide6.QtWidgets import QApplication
             QApplication.clipboard().setText(self._sddm_copy_cmd)
-            self._screensaver_status_label.setText(
-                self._screensaver_status_label.text() + "\n✓ Copied to clipboard"
+            self._login_status_label.setText(
+                self._login_status_label.text() + "\n✓ Copied to clipboard"
             )
 
     # ------------------------------------------------------------------
@@ -1921,7 +1879,7 @@ class SettingsTab(QWidget):
     # ------------------------------------------------------------------
 
     def _build_app_rules_section(self) -> QGroupBox:
-        box = QGroupBox("App Rules")
+        box = QGroupBox("While Certain Apps Run")
         form = QFormLayout(box)
         form.setLabelAlignment(Qt.AlignmentFlag.AlignRight)
         form.setHorizontalSpacing(16)
@@ -1929,13 +1887,13 @@ class SettingsTab(QWidget):
 
         self._app_list_edit = QPlainTextEdit()
         self._app_list_edit.setPlaceholderText(
-            "one process name per line, e.g.\nsteam\nobs\nblender"
+            "one program name per line, e.g.\nsteam\nobs\nblender"
         )
         self._app_list_edit.setFixedHeight(72)
-        form.addRow("Pause when these\napps are running:", self._app_list_edit)
+        self._app_list_edit.setTabChangesFocus(True)
+        form.addRow("Pause while these\napps are running:", self._app_list_edit)
 
-        note = QLabel("Process names are matched case-insensitively. "
-                       "Checked every 10 seconds.")
+        note = QLabel("Large and small letters don't matter. Checked every 10 seconds.")
         note.setWordWrap(True)
         note.setStyleSheet("color: #888; font-size: 11px;")
         form.addRow("", note)
@@ -2014,7 +1972,7 @@ class SettingsTab(QWidget):
 
         binary = find_lwe_binary()
         if not binary:
-            self._thumb_gen_label.setText("lwe binary not found — cannot generate thumbnails")
+            self._thumb_gen_label.setText("The engine is missing, so there can't be thumbnails.")
             self._thumb_gen_label.show()
             return
 
@@ -2075,7 +2033,7 @@ class SettingsTab(QWidget):
         self._render_debug_type_combo.addItems(RENDER_DEBUG_TYPES)
         form.addRow("Debug type:", self._render_debug_type_combo)
 
-        note = QLabel("Toggled via Ctrl+Shift+D. Restart lwe after saving.")
+        note = QLabel("Ctrl+Shift+D shows or hides this. Restart the wallpapers after saving.")
         note.setStyleSheet("font-size: 11px; color: #888;")
         form.addRow("", note)
 
@@ -2083,20 +2041,22 @@ class SettingsTab(QWidget):
 
     def toggle_dev_mode(self) -> None:
         """Show or hide the Developer section (called from MainWindow)."""
-        self._dev_section.setVisible(not self._dev_section.isVisible())
+        self._dev_section.setVisible(self._dev_section.isHidden())
+        if not self._dev_section.isHidden():
+            self._pages.open(ADVANCED)
 
     # ------------------------------------------------------------------
     # Autostart section
     # ------------------------------------------------------------------
 
     def _build_autostart_section(self) -> QGroupBox:
-        box = QGroupBox("Autostart")
+        box = QGroupBox("Start")
         layout = QVBoxLayout(box)
 
         self._autostart_chk = QCheckBox(
-            "Start Mural Core Service automatically at login\n"
-            "(enables/disables the mural-core.service systemd user unit)"
+            "Show wallpapers as soon as I log in"
         )
+        self._autostart_chk.setProperty(ALSO, "autostart core service mural-core.service systemd")
         layout.addWidget(self._autostart_chk)
 
         service_row = QHBoxLayout()
@@ -2105,17 +2065,20 @@ class SettingsTab(QWidget):
         service_row.addWidget(self._service_status_label)
         service_row.addStretch()
 
-        restart_btn = QPushButton("Restart Core Service")
+        restart_btn = QPushButton("Restart Mural's Helper")
         restart_btn.setFixedHeight(28)
         restart_btn.clicked.connect(self._restart_service)
         service_row.addWidget(restart_btn)
 
-        stop_btn = QPushButton("Stop Core Service")
+        stop_btn = QPushButton("Stop Mural's Helper")
         stop_btn.setFixedHeight(28)
         stop_btn.clicked.connect(self._stop_service)
         service_row.addWidget(stop_btn)
 
         layout.addLayout(service_row)
+        layout.addWidget(_note(
+            "The helper (mural-core.service) shows the wallpapers, also while this window is closed."
+        ))
         self._refresh_service_status()
         return box
 
@@ -2222,14 +2185,14 @@ class SettingsTab(QWidget):
                 )
             else:
                 self._gpu_info_label.setText(
-                    "GPU: not detected (nvidia-smi / rocm-smi not found)"
+                    "Mural can't see how much graphics memory is free on this PC, so this has no effect. "
+                    "It needs nvidia-smi or rocm-smi."
                 )
         except Exception:
             self._gpu_info_label.setText("GPU: query failed")
 
     def _refresh_service_status(self) -> None:
         """Update the service status label."""
-        enabled = _service_is_enabled()
         running = False
         if self._core:
             try:
@@ -2238,11 +2201,9 @@ class SettingsTab(QWidget):
             except Exception:
                 pass
 
-        status_parts = []
-        status_parts.append("enabled" if enabled else "disabled")
-        status_parts.append("running" if running else "stopped")
         self._service_status_label.setText(
-            f"mural-core.service: {' · '.join(status_parts)}"
+            "Wallpapers are running" if running else "Wallpapers are stopped" if self._core
+            else "Mural's helper isn't running"
         )
         colour = "#00C853" if running else "#FF5252"
         self._service_status_label.setStyleSheet(f"font-size: 11px; color: {colour};")
@@ -2250,14 +2211,14 @@ class SettingsTab(QWidget):
     def _restart_service(self) -> None:
         ok = _systemctl_user("restart", _SYSTEMD_UNIT)
         self._status_label.setText(
-            "Core Service restarted." if ok else "Failed to restart Core Service."
+            "Mural's helper was restarted." if ok else "Mural's helper couldn't be restarted."
         )
         self._refresh_service_status()
 
     def _stop_service(self) -> None:
         ok = _systemctl_user("stop", _SYSTEMD_UNIT)
         self._status_label.setText(
-            "Core Service stopped." if ok else "Failed to stop Core Service."
+            "Mural's helper was stopped." if ok else "Mural's helper couldn't be stopped."
         )
         self._refresh_service_status()
 
@@ -2371,11 +2332,22 @@ class SettingsTab(QWidget):
             row["time_edit"].setTime(QTime(th, tm))
             self._set_schedule_path(row, entry.get("path", ""))
 
+        for row in self._activity_rows:
+            self._set_activity_path(row, s.get("activity_wallpapers", {}).get(row["activity_id"], ""))
+
         self._refresh_battery_status()
         self._refresh_app_rule_status()
         self._refresh_schedule_status()
 
     def _collect_settings(self) -> dict[str, Any]:
+        """What to save: all values, but no engine that can't be used."""
+        values = self._values()
+        # Without a working engine there would be no wallpaper at all.
+        if not self._check_engine():
+            values["engine_path"] = self._settings.get("engine_path", "")
+        return values
+
+    def _values(self) -> dict[str, Any]:
         """Read all widget values into a settings dict."""
         raw_app_text = self._app_list_edit.toPlainText()
         pause_app_list = [
@@ -2395,11 +2367,7 @@ class SettingsTab(QWidget):
             for row in self._sched_rows
         ]
         return {
-            # Without a working engine there would be no wallpaper at all.
-            "engine_path": (
-                self._engine_path_edit.text().strip() if self._check_engine()
-                else self._settings.get("engine_path", "")
-            ),
+            "engine_path": self._engine_path_edit.text().strip(),
             "fps_limit": self._fps_spin.value(),
             "mute_audio": self._mute_chk.isChecked(),
             "volume": self._volume_slider.value(),
@@ -2442,21 +2410,30 @@ class SettingsTab(QWidget):
             "vram_threshold_mb": self._vram_threshold_spin.value(),
             "video_hwaccel": self._video_hwaccel_combo.currentData(),
             "activity_sync_enabled": self._activity_sync_chk.isChecked(),
-            "activity_wallpapers": {
-                row["activity_id"]: row.get("path", "")
-                for row in self._activity_rows
-                if row.get("path")
-            },
+            "activity_wallpapers": self._collect_activity_wallpapers(),
             "pause_app_list": pause_app_list,
             "time_schedule_enabled": self._sched_enabled_chk.isChecked(),
             "time_schedule": schedule,
         }
+
+    def _show_unsaved(self) -> None:
+        """Mark the pages with changes that aren't saved."""
+        values = self._values()
+        changed = {page for key, page in _PAGE_OF.items() if values[key] != self._unchanged[key]}
+        if changed == self._changed_pages:
+            return
+        self._pages.mark(changed)
+        if bool(changed) != bool(self._changed_pages):
+            self._status_label.setText(_UNSAVED if changed else "")
+        self._changed_pages = changed
 
     def _save(self) -> None:
         """Write settings to disk and apply changes to the Core Service."""
         # Keep what has no control here, like the library folders.
         self._settings = {**_load_settings(), **self._collect_settings()}
         _save_settings(self._settings)
+        self._unchanged = {**self._values(), "engine_path": self._settings["engine_path"]}
+        self._show_unsaved()
 
         errors: list[str] = []
 
@@ -2497,6 +2474,7 @@ class SettingsTab(QWidget):
         """Reset all widgets to default values (does not save until Save is clicked)."""
         self._settings = dict(_DEFAULT_SETTINGS)
         self._populate_from_settings()
+        self._show_unsaved()
         self._status_label.setText("Defaults loaded — click Save to apply.")
 
     # ------------------------------------------------------------------
@@ -2507,6 +2485,13 @@ class SettingsTab(QWidget):
         super().showEvent(event)
         self._refresh_profiles()
         self._refresh_gpu_info()
+        if self._core and not self._activity_rows:
+            self._refresh_activities()
+        self._watch.start()
+
+    def hideEvent(self, event) -> None:
+        super().hideEvent(event)
+        self._watch.stop()
 
     def show_engine_abilities(self, status: dict[str, Any]) -> None:
         """Show which settings matter with the engine and desktop in use.
@@ -2521,11 +2506,11 @@ class SettingsTab(QWidget):
             widget.setEnabled(not gapless)
         # The old fade and the ways to hide a gap make no sense where there's something better.
         transitions_too = can_show_transitions(status)
-        for row in (self._fade_transition_chk, self._fade_duration_row, self._transition_mode_combo):
-            self._transition_form.setRowVisible(row, not transitions_too)
+        self._older_box.setVisible(not transitions_too)
         self._transition_form.setRowVisible(self._transition_picker, transitions_too)
-        self._transition_form.setRowVisible(self._gapless_note, gapless and not transitions_too)
-        self._transition_form.setRowVisible(self._transition_note, not gapless and not transitions_too)
+        self._transition_form.setRowVisible(self._no_transitions_note, not transitions_too)
+        self._older_form.setRowVisible(self._gapless_note, gapless)
+        self._older_form.setRowVisible(self._transition_note, not gapless)
 
         self._show_missing_options(status)
 
@@ -2602,7 +2587,7 @@ class SettingsTab(QWidget):
     def show_muted(self, muted: bool) -> None:
         """Show that the sound was turned off or on elsewhere. Other unsaved changes stay."""
         if muted != self._settings.get("mute_audio", False):
-            self._settings["mute_audio"] = muted
+            self._settings["mute_audio"] = self._unchanged["mute_audio"] = muted
             self._mute_chk.setChecked(muted)
 
     def refresh_monitors(self) -> None:

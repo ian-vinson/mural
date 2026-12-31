@@ -141,11 +141,11 @@ def test_settings_page(tmp_path, monkeypatch):
     tab = settings_tab.SettingsTab()
     form = tab._transition_form
     tab.show_engine_abilities(ABLE)
-    assert form.isRowVisible(tab._transition_picker)
-    assert not form.isRowVisible(tab._fade_transition_chk) and not form.isRowVisible(tab._gapless_note)
+    assert form.isRowVisible(tab._transition_picker) and not form.isRowVisible(tab._no_transitions_note)
+    assert tab._older_box.isHidden()
     tab.show_engine_abilities(UNABLE)
-    assert not form.isRowVisible(tab._transition_picker)
-    assert form.isRowVisible(tab._fade_transition_chk) and form.isRowVisible(tab._gapless_note)
+    assert not form.isRowVisible(tab._transition_picker) and form.isRowVisible(tab._no_transitions_note)
+    assert not tab._older_box.isHidden() and tab._older_form.isRowVisible(tab._gapless_note)
 
     tab._transition_picker.duration.setValue(1200)
     tab._save()
