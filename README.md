@@ -106,15 +106,16 @@ SETTINGS
 - Re-detect monitors button
 - Time-of-day schedule: four configurable wallpaper slots
 - Screensaver mode: installs KDE screensaver entry
-- SDDM login background: auto-update on screen lock via pkexec
+- Login screen background (Plasma Login Manager, SDDM, LightDM), with undo and update on screen lock
 - KDE Activities sync: per-activity wallpaper assignment
 - Process priority control for lwe subprocess
 
 LINUX RICING INTEGRATION
 - Color palette extraction: 6 dominant HEX colors via Pillow
 - Clickable swatches in preview panel — click to copy HEX
-- Export palette to ~/.cache/mural/current_palette.json for scripts/Waybar
+- Palette of the current wallpaper in ~/.cache/mural/current_palette.json for scripts/Waybar
 - Pywal integration: run wal on wallpaper change, primary or last-changed monitor
+- Matugen integration: run matugen on wallpaper change
 - Hyprland IPC sync: set active/inactive border colors via Unix socket
 - OpenRGB sync: set all RGB devices to dominant wallpaper color
 - OpenRGB color source: dominant / secondary / tertiary / average
@@ -129,6 +130,7 @@ MURAL CLI (mural-cli)
 - mural-cli status / mural-cli monitors / mural-cli palette
 - mural-cli profile save <name> / load <name> / list
 - mural-cli hyprland-sync / mural-cli openrgb-sync
+- mural-cli login-background [--undo]
 - Scriptable from Hyprland keybinds, shell scripts, Waybar
 
 PERFORMANCE & STABILITY
@@ -277,11 +279,11 @@ RICING WORKFLOW
 
 1. Select a wallpaper in Library → color swatches appear in preview panel
 2. Click any swatch to copy its HEX code
-3. Click Export → writes ~/.cache/mural/current_palette.json
+3. Mural keeps ~/.cache/mural/current_palette.json up to date with the primary monitor
 4. Use in Waybar, Hyprland, Rofi:
      cat ~/.cache/mural/current_palette.json
-5. Enable pywal in Settings → Linux Integration → auto-themes terminal
-6. Enable Hyprland IPC sync → border colors match wallpaper automatically
+5. Enable pywal in Settings → Colours and Lights → auto-themes terminal
+6. Enable window borders there → Hyprland's border colors match the wallpaper
 
 Palette JSON format:
   {

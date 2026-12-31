@@ -1,155 +1,146 @@
 # mural/utils/openrgb.py
 #
 # Mural — Animated Wallpaper Platform for Linux
-# Copyright (C) 2024  Mural Contributors
 # GPL v3 — see LICENSE
 
-"""Minimal OpenRGB SDK client (TCP protocol v3)."""
+"""The lights in the PC, through OpenRGB's SDK server.
+
+Written from OpenRGB's public documentation, Documentation/OpenRGBSDK.md.
+"""
 
 from __future__ import annotations
 
-import logging
 import socket
 import struct
 
-logger = logging.getLogger(__name__)
+from mural.utils.tools import ToolError
 
 OPENRGB_HOST = "127.0.0.1"
 OPENRGB_PORT = 6742
 
 _MAGIC = b"ORGB"
-_CMD_SET_CLIENT_NAME = 50
-_CMD_GET_COUNT = 0
-_CMD_GET_DEVICE_DATA = 1
-_CMD_UPDATE_LEDS = 1050
+_COUNT = 0
+_DEVICE = 1
+_VERSION = 40
+_CLIENT_NAME = 50
+_UPDATE_LEDS = 1050
+_CUSTOM_MODE = 1100
+
+# The newest version of the protocol that _Reader understands
+_NEWEST = 3
 
 
-def _pack_header(device_idx: int, cmd: int, data_len: int) -> bytes:
-    return _MAGIC + struct.pack("<III", device_idx, cmd, data_len)
+class _Connection:
+    def __init__(self) -> None:
+        try:
+            self._sock = socket.create_connection((OPENRGB_HOST, OPENRGB_PORT), timeout=3.0)
+        except OSError:
+            raise ToolError("OpenRGB isn't running, or its SDK server is off.") from None
+
+    def __enter__(self) -> _Connection:
+        return self
+
+    def __exit__(self, *_exc: object) -> None:
+        self._sock.close()
+
+    def send(self, device: int, packet: int, data: bytes = b"") -> None:
+        self._sock.sendall(_MAGIC + struct.pack("<III", device, packet, len(data)) + data)
+
+    def ask(self, device: int, packet: int, data: bytes = b"") -> bytes:
+        self.send(device, packet, data)
+        while True:
+            magic, _device, answer, size = struct.unpack("<4sIII", self._read(16))
+            if magic != _MAGIC:
+                raise ToolError("OpenRGB sent something unexpected.")
+            content = self._read(size)
+            if answer == packet:  # and not a message that the list of devices has changed
+                return content
+
+    def _read(self, size: int) -> bytes:
+        data = b""
+        while len(data) < size:
+            chunk = self._sock.recv(size - len(data))
+            if not chunk:
+                raise ToolError("OpenRGB closed the connection.")
+            data += chunk
+        return data
 
 
-def _recv_exact(sock: socket.socket, n: int) -> bytes:
-    buf = b""
-    while len(buf) < n:
-        chunk = sock.recv(n - len(buf))
-        if not chunk:
-            raise ConnectionResetError("OpenRGB connection closed")
-        buf += chunk
-    return buf
+class _Reader:
+    """Reads a device's description from left to right."""
+
+    def __init__(self, data: bytes) -> None:
+        self._data = data
+        self._at = 0
+
+    def number(self, kind: str) -> int:
+        value = struct.unpack_from("<" + kind, self._data, self._at)[0]
+        self._at += struct.calcsize("<" + kind)
+        return value
+
+    def skip(self, size: int) -> None:
+        self._at += size
+
+    def text(self) -> str:
+        size = self.number("H")
+        value = self._data[self._at:self._at + size]
+        self._at += size
+        return value.rstrip(b"\0").decode("utf-8", errors="replace")
 
 
-def _recv_packet(sock: socket.socket) -> tuple[int, int, bytes]:
-    hdr = _recv_exact(sock, 16)
-    if hdr[:4] != _MAGIC:
-        raise ValueError(f"Invalid OpenRGB magic: {hdr[:4]!r}")
-    dev_idx, cmd, data_len = struct.unpack_from("<III", hdr, 4)
-    data = _recv_exact(sock, data_len) if data_len > 0 else b""
-    return dev_idx, cmd, data
-
-
-def _parse_string(data: bytes, pos: int) -> tuple[str, int]:
-    length = struct.unpack_from("<H", data, pos)[0]
-    pos += 2
-    text = data[pos:pos + length].decode("utf-8", errors="replace").rstrip("\x00")
-    return text, pos + length
-
-
-def _skip_mode(data: bytes, pos: int) -> int:
-    _, pos = _parse_string(data, pos)
-    # value(i32) + flags(u32) + speed_min/max + brightness_min/max +
-    # colors_min/max + speed + brightness + direction + color_mode = 13 × 4
-    pos += 13 * 4
-    num_colors = struct.unpack_from("<H", data, pos)[0]
-    return pos + 2 + num_colors * 4
-
-
-def _skip_zone(data: bytes, pos: int) -> int:
-    _, pos = _parse_string(data, pos)
-    pos += 4 * 4  # type, leds_min, leds_max, num_leds
-    matrix_len = struct.unpack_from("<I", data, pos)[0]
-    pos += 4
-    if matrix_len > 0:
-        rows = struct.unpack_from("<I", data, pos)[0]
-        cols = struct.unpack_from("<I", data, pos + 4)[0]
-        pos += 8 + rows * cols * 4
-    return pos
-
-
-def _parse_led_count(data: bytes) -> int:
-    """Extract the number of LEDs from a GET_DEVICE_DATA response blob."""
-    try:
-        pos = 0
-        pos += 4  # data_size
-        pos += 4  # type
-        _, pos = _parse_string(data, pos)   # name
-        _, pos = _parse_string(data, pos)   # description
-        _, pos = _parse_string(data, pos)   # version
-        _, pos = _parse_string(data, pos)   # serial
-        _, pos = _parse_string(data, pos)   # location
-        num_modes = struct.unpack_from("<H", data, pos)[0]
-        pos += 2
-        for _ in range(num_modes):
-            pos = _skip_mode(data, pos)
-        pos += 4  # active_mode
-        num_zones = struct.unpack_from("<H", data, pos)[0]
-        pos += 2
-        for _ in range(num_zones):
-            pos = _skip_zone(data, pos)
-        return struct.unpack_from("<H", data, pos)[0]
-    except Exception as exc:
-        logger.debug("OpenRGB: LED count parse error: %s", exc)
-        return 0
+def _lights_of(data: bytes, version: int) -> int:
+    """How many lights a device has."""
+    reader = _Reader(data)
+    reader.skip(4 + 4)  # size, type
+    for _ in range(6 if version >= 1 else 5):  # name, vendor since version 1, description, version, serial, location
+        reader.text()
+    modes = reader.number("H")
+    reader.skip(4)  # active mode
+    for _ in range(modes):
+        reader.text()
+        reader.skip(4 * (12 if version >= 3 else 9))  # brightness since version 3
+        reader.skip(4 * reader.number("H"))  # colours
+    for _ in range(reader.number("H")):  # zones
+        reader.text()
+        reader.skip(4 * 4)  # type, fewest, most and number of lights
+        reader.skip(reader.number("H"))  # matrix
+    return reader.number("H")
 
 
 def is_available() -> bool:
-    """Return True if OpenRGB SDK server is reachable on localhost:6742."""
+    """Whether OpenRGB's SDK server is there."""
     try:
-        with socket.create_connection((OPENRGB_HOST, OPENRGB_PORT), timeout=1.0):
+        with _Connection():
             return True
-    except OSError:
+    except ToolError:
         return False
 
 
-def set_all_devices_color(r: int, g: int, b: int) -> bool:
-    """Set all OpenRGB-managed devices to the given RGB color."""
+def set_all_devices_color(r: int, g: int, b: int) -> int:
+    """Give every light this colour. Returns how many devices have changed."""
+    changed = 0
     try:
-        with socket.create_connection((OPENRGB_HOST, OPENRGB_PORT), timeout=3.0) as sock:
-            # Announce ourselves
-            name = b"Mural\x00"
-            sock.sendall(_pack_header(0, _CMD_SET_CLIENT_NAME, len(name)) + name)
-
-            # Get device count
-            sock.sendall(_pack_header(0, _CMD_GET_COUNT, 0))
-            _, _, data = _recv_packet(sock)
-            count = struct.unpack_from("<I", data)[0]
-
-            for dev_idx in range(count):
-                proto_req = struct.pack("<I", 3)
-                sock.sendall(
-                    _pack_header(dev_idx, _CMD_GET_DEVICE_DATA, len(proto_req)) + proto_req
-                )
-                _, _, ctrl_data = _recv_packet(sock)
-
-                num_leds = _parse_led_count(ctrl_data)
-                if num_leds == 0:
+        with _Connection() as rgb:
+            rgb.send(0, _CLIENT_NAME, b"Mural\0")
+            version = min(_NEWEST, struct.unpack("<I", rgb.ask(0, _VERSION, struct.pack("<I", _NEWEST)))[0])
+            count = struct.unpack_from("<I", rgb.ask(0, _COUNT))[0]
+            for device in range(count):
+                request = struct.pack("<I", version) if version else b""
+                lights = _lights_of(rgb.ask(device, _DEVICE, request), version)
+                if not lights:
                     continue
+                # Otherwise an effect that is running would go on.
+                rgb.send(device, _CUSTOM_MODE)
+                colours = struct.pack("<H", lights) + bytes([r, g, b, 0]) * lights
+                rgb.send(device, _UPDATE_LEDS, struct.pack("<I", 4 + len(colours)) + colours)
+                changed += 1
+    except (OSError, struct.error) as exc:
+        raise ToolError(f"OpenRGB doesn't answer as expected: {exc}") from exc
+    if not changed:
+        raise ToolError("OpenRGB is running, but it found no lights.")
+    return changed
 
-                color_bytes = bytes([r, g, b, 0]) * num_leds
-                payload = struct.pack("<IH", 2 + len(color_bytes), num_leds) + color_bytes
-                sock.sendall(_pack_header(dev_idx, _CMD_UPDATE_LEDS, len(payload)) + payload)
 
-        return True
-    except Exception as exc:
-        logger.debug("OpenRGB set_color failed: %s", exc)
-        return False
-
-
-def set_color_from_hex(hex_color: str) -> bool:
-    """Set all devices to the color represented by *hex_color* (e.g. ``"#FF8800"``)."""
-    hex_color = hex_color.lstrip("#")
-    if len(hex_color) != 6:
-        return False
-    r = int(hex_color[0:2], 16)
-    g = int(hex_color[2:4], 16)
-    b = int(hex_color[4:6], 16)
-    return set_all_devices_color(r, g, b)
+def set_color_from_hex(colour: str) -> int:
+    """Give every light a colour like ``"#ff8800"``. Returns how many devices have changed."""
+    return set_all_devices_color(*bytes.fromhex(colour.lstrip("#")))

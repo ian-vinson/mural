@@ -159,8 +159,8 @@ def cmd_palette(args: argparse.Namespace) -> int:
         print("No wallpaper active on monitor.", file=sys.stderr)
         return 1
     try:
-        from mural.utils.palette import extract_palette
-        colors = extract_palette(wp)
+        from mural.utils.palette import palette_of
+        colors = palette_of(wp)
     except Exception as exc:
         print(f"Error extracting palette: {exc}", file=sys.stderr)
         return 1
@@ -193,15 +193,40 @@ def cmd_now_playing(_args: argparse.Namespace) -> int:
     return 0
 
 
-def cmd_sddm_capture(_args: argparse.Namespace) -> int:
-    proxy = _get_proxy()
-    print("Capturing SDDM screenshot…")
-    ok = bool(proxy.CaptureSddmScreenshot())
-    if ok:
-        print("Done.")
-    else:
-        print("Capture failed.", file=sys.stderr)
-    return 0 if ok else 1
+def cmd_login_background(args: argparse.Namespace) -> int:
+    """Show the current wallpaper on the login screen, or put that back."""
+    from mural.backend.discovery import find_assets_path, find_lwe_binary
+    from mural.core import login_screen
+    from mural.utils.tools import ToolError
+    try:
+        if getattr(args, "undo", False):
+            print(login_screen.undo() if login_screen.can_undo() else "There is nothing to undo.")
+            return 0
+        screen = login_screen.detect()
+        if screen.problem:
+            raise ToolError(screen.problem)
+        engine, assets = find_lwe_binary(), find_assets_path()
+        if engine is None:
+            raise ToolError("The program that draws wallpapers is missing.")
+        print("Taking a picture of the wallpaper…")
+        picture = login_screen.picture_of(
+            _main_wallpaper(_get_proxy()), str(engine), str(assets) if assets else None, (args.width, args.height))
+        login_screen.set_background(picture, screen)
+    except ToolError as exc:
+        print(exc, file=sys.stderr)
+        return 1
+    print(f"{screen.name} shows this wallpaper from the next login on. Undo it with: mural-cli login-background --undo")
+    return 0
+
+
+def _main_wallpaper(proxy) -> str:
+    """The wallpaper of the first monitor."""
+    from mural.utils.tools import ToolError
+    monitors = list(proxy.GetMonitors())
+    wallpaper = str(proxy.GetCurrentWallpaper(monitors[0])) if monitors else ""
+    if not wallpaper:
+        raise ToolError("No wallpaper is active." if monitors else "No monitors detected.")
+    return wallpaper
 
 
 def cmd_profile(args: argparse.Namespace) -> int:
@@ -265,65 +290,32 @@ def cmd_profile(args: argparse.Namespace) -> int:
 
 def cmd_hyprland_sync(args: argparse.Namespace) -> int:
     """One-shot Hyprland border color sync from the current primary wallpaper."""
-    from mural.utils.hyprland import is_hyprland, set_border_color, set_inactive_border_color
-    if not is_hyprland():
-        print("Not running in a Hyprland session.", file=sys.stderr)
-        return 1
-    proxy = _get_proxy()
-    monitors = list(proxy.GetMonitors())
-    if not monitors:
-        print("No monitors detected.", file=sys.stderr)
-        return 1
-    wp = proxy.GetCurrentWallpaper(monitors[0])
-    if not wp:
-        print("No wallpaper active.", file=sys.stderr)
-        return 1
+    from mural.utils import hyprland, palette
+    from mural.utils.tools import ToolError
     try:
-        from mural.utils.palette import extract_palette
-        colors = extract_palette(wp)
-    except Exception as exc:
-        print(f"Palette extraction failed: {exc}", file=sys.stderr)
+        colours = palette.palette_of(_main_wallpaper(_get_proxy()))
+        inactive = palette.pick(colours, "secondary") if args.inactive else None
+        hyprland.set_borders(colours[0], inactive)
+    except ToolError as exc:
+        print(exc, file=sys.stderr)
         return 1
-    if not colors:
-        print("Could not extract palette.", file=sys.stderr)
-        return 1
-    set_border_color(colors[0])
-    print(f"Set Hyprland active border color to {colors[0]}")
-    if args.inactive and len(colors) > 1:
-        set_inactive_border_color(colors[1])
-        print(f"Set Hyprland inactive border color to {colors[1]}")
+    print(f"Set Hyprland active border color to {colours[0]}")
+    if inactive:
+        print(f"Set Hyprland inactive border color to {inactive}")
     return 0
 
 
 def cmd_openrgb_sync(args: argparse.Namespace) -> int:
     """One-shot OpenRGB lighting sync from the current primary wallpaper palette."""
-    from mural.utils.openrgb import is_available, set_color_from_hex
-    if not is_available():
-        print("OpenRGB not reachable — enable the SDK server in OpenRGB settings.", file=sys.stderr)
-        return 1
-    proxy = _get_proxy()
-    monitors = list(proxy.GetMonitors())
-    if not monitors:
-        print("No monitors detected.", file=sys.stderr)
-        return 1
-    wp = proxy.GetCurrentWallpaper(monitors[0])
-    if not wp:
-        print("No wallpaper active.", file=sys.stderr)
-        return 1
+    from mural.utils import openrgb, palette
+    from mural.utils.tools import ToolError
     try:
-        from mural.utils.palette import extract_palette
-        colors = extract_palette(wp)
-    except Exception as exc:
-        print(f"Palette extraction failed: {exc}", file=sys.stderr)
+        colour = palette.pick(palette.palette_of(_main_wallpaper(_get_proxy())), args.source)
+        count = openrgb.set_color_from_hex(colour)
+    except ToolError as exc:
+        print(exc, file=sys.stderr)
         return 1
-    if not colors:
-        print("Could not extract palette.", file=sys.stderr)
-        return 1
-    source_map = {"dominant": 0, "secondary": 1, "tertiary": 2}
-    idx = source_map.get(args.source, 0)
-    color = colors[min(idx, len(colors) - 1)]
-    set_color_from_hex(color)
-    print(f"Set OpenRGB color to {color}")
+    print(f"Set {count} OpenRGB devices to {colour}")
     return 0
 
 
@@ -377,8 +369,12 @@ def build_parser() -> argparse.ArgumentParser:
     # now-playing
     sub.add_parser("now-playing", help="Show MPRIS now-playing info")
 
-    # sddm-capture
-    sub.add_parser("sddm-capture", help="Capture current wallpaper as SDDM login background")
+    # login-background
+    p_login = sub.add_parser(
+        "login-background", aliases=["sddm-capture"], help="Show the current wallpaper on the login screen")
+    p_login.add_argument("--undo", action="store_true", help="Put the login screen back as it was")
+    p_login.add_argument("--width", type=int, default=1920, help="Width of the picture")
+    p_login.add_argument("--height", type=int, default=1080, help="Height of the picture")
 
     # profile
     p_prof = sub.add_parser("profile", help="Manage monitor profiles")
@@ -434,7 +430,8 @@ def main(argv: list[str] | None = None) -> None:
         "monitors": cmd_monitors,
         "palette": cmd_palette,
         "now-playing": cmd_now_playing,
-        "sddm-capture": cmd_sddm_capture,
+        "login-background": cmd_login_background,
+        "sddm-capture": cmd_login_background,
         "profile": cmd_profile,
         "hyprland-sync": cmd_hyprland_sync,
         "openrgb-sync": cmd_openrgb_sync,

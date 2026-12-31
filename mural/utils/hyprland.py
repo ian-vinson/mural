@@ -1,7 +1,9 @@
 # mural/utils/hyprland.py
+#
+# Mural — Animated Wallpaper Platform for Linux
 # GPL v3 — see LICENSE
 
-"""Hyprland IPC socket interface for wallpaper color synchronization."""
+"""Hyprland's window borders."""
 
 from __future__ import annotations
 
@@ -9,61 +11,64 @@ import os
 import socket
 from pathlib import Path
 
-
-def is_hyprland() -> bool:
-    """Return True if running inside a Hyprland compositor session."""
-    return bool(os.environ.get("HYPRLAND_INSTANCE_SIGNATURE"))
+from mural.utils.tools import ToolError
 
 
-def _socket_path() -> Path | None:
-    sig = os.environ.get("HYPRLAND_INSTANCE_SIGNATURE")
-    if not sig:
-        return None
-    runtime = os.environ.get("XDG_RUNTIME_DIR", f"/run/user/{os.getuid()}")
-    return Path(runtime) / "hypr" / sig / ".socket.sock"
+def _sockets() -> list[Path]:
+    """Of each Hyprland, this session's first. A service doesn't always know which one that is."""
+    base = Path(os.environ.get("XDG_RUNTIME_DIR") or f"/run/user/{os.getuid()}") / "hypr"
+    found = sorted(base.glob("*/.socket.sock"), key=lambda path: path.stat().st_mtime, reverse=True)
+    mine = os.environ.get("HYPRLAND_INSTANCE_SIGNATURE")
+    return sorted(found, key=lambda path: path.parent.name != mine)
 
 
-def send_command(cmd: str) -> str | None:
-    """Send *cmd* to the Hyprland IPC socket and return the response, or None on failure."""
-    path = _socket_path()
-    if not path or not path.exists():
-        return None
-    try:
+def _connect() -> socket.socket | None:
+    for path in _sockets():
         sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
         sock.settimeout(3.0)
-        sock.connect(str(path))
-        sock.sendall(cmd.encode())
-        response = b""
-        while True:
-            chunk = sock.recv(4096)
-            if not chunk:
-                break
-            response += chunk
-        sock.close()
-        return response.decode(errors="replace")
-    except OSError:
-        return None
+        try:
+            sock.connect(str(path))
+        except OSError:  # left over from one that has ended
+            sock.close()
+            continue
+        return sock
+    return None
 
 
-def set_border_color(hex_color: str) -> bool:
-    """Set the active border color via Hyprland IPC.
-
-    Converts ``#rrggbb`` to ``rgba(rrggbbff)`` (fully opaque).
-    """
-    h = hex_color.lstrip("#")
-    rgba = f"rgba({h}ff)"
-    result = send_command(f"keyword general:col.active_border {rgba}")
-    return result is not None
+def is_running() -> bool:
+    sock = _connect()
+    if sock is None:
+        return False
+    sock.close()
+    return True
 
 
-def set_inactive_border_color(hex_color: str) -> bool:
-    """Set the inactive border color (50 % opacity) via Hyprland IPC."""
-    h = hex_color.lstrip("#")
-    rgba = f"rgba({h}88)"
-    result = send_command(f"keyword general:col.inactive_border_color {rgba}")
-    return result is not None
+def send_command(command: str) -> str:
+    """Send a command to Hyprland, and return its answer."""
+    sock = _connect()
+    if sock is None:
+        raise ToolError("Hyprland isn't running.")
+    answer = b""
+    try:
+        with sock:
+            sock.sendall(command.encode())
+            while chunk := sock.recv(4096):
+                answer += chunk
+    except OSError as exc:
+        raise ToolError(f"Hyprland doesn't answer: {exc}") from exc
+    return answer.decode(errors="replace").strip()
 
 
-def get_hyprland_version() -> str | None:
-    """Return the Hyprland version string, or None if not on Hyprland."""
-    return send_command("version")
+def set_borders(active: str, inactive: str | None = None) -> None:
+    """Colour the border of the active window, and half transparent the others. Colours are ``#rrggbb``."""
+    colours = {"active_border": f"rgba({active.lstrip('#')}ff)"}
+    if inactive:
+        colours["inactive_border"] = f"rgba({inactive.lstrip('#')}88)"
+    lua = ", ".join(f'{name} = "{colour}"' for name, colour in colours.items())
+    # Hyprland 0.55 began to replace "keyword" with Lua, and later versions only know that.
+    if send_command(f"eval hl.config({{ general = {{ col = {{ {lua} }} }} }})") == "ok":
+        return
+    for name, colour in colours.items():
+        answer = send_command(f"keyword general:col.{name} {colour}")
+        if answer != "ok":
+            raise ToolError(f"Hyprland refused the colour: {answer[:120]}")

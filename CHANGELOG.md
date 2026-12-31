@@ -24,6 +24,13 @@ All notable changes to Mural are documented here.
 - Fixed: saving the settings forgot the wallpapers of KDE Activities, and which monitors are turned off if the
   service wasn't running or a monitor wasn't connected.
 - A welcome guide on the first start that checks what is needed. Open it again from the Help menu or Settings.
+- The wallpaper as the login screen's background, with Plasma Login Manager, SDDM and LightDM's GTK and Slick greeters.
+  It can be undone, also from a text console. Before, Mural only knew SDDM, and taking the picture always failed.
+- Matching matugen and Hyprland's window borders to the wallpaper, in Settings.
+- Settings show what pywal, matugen, OpenRGB and Hyprland did, or why they couldn't.
+- Fixed: OpenRGB lights and Hyprland borders never changed, and Mural didn't say so.
+- Fixed: colours didn't follow wallpapers changed by a playlist, profile or activity, and Waybar only followed the
+  Export button.
 - Favourites: click the star on a wallpaper, and show only those with the button above the library.
 - Choosing which age ratings the library shows. Wallpapers without a rating have their own entry.
 - Opening a wallpaper's page, or the whole Workshop, in Steam, to subscribe or unsubscribe there.

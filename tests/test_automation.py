@@ -172,6 +172,16 @@ def test_temporary_wallpapers_are_never_saved(tmp_path):
 # --- the service, with an engine ---------------------------------------------
 
 
+class Colours:
+    """What would match other programs to the wallpaper."""
+
+    def __init__(self):
+        self.asked = []
+
+    def changed(self, wallpaper, main_monitor, starting=False):
+        self.asked.append((os.path.basename(wallpaper), main_monitor, starting))
+
+
 class Service(MuralCoreService):
     """What changes wallpapers, without D-Bus, timers and the desktop."""
 
@@ -183,6 +193,7 @@ class Service(MuralCoreService):
         self._playlist_went_on = {}
         self._runner = engine and BackendRunner(binary_path=engine.binary, on_running_changed=lambda _running: None)
         self._enabled, self._pause_reasons, self._plasma_desktop = True, set(), None
+        self._theming, self._matched = Colours(), None
         self._init_automation()
         self._rules.load()
         self.connected = ["A", "B"]
@@ -244,6 +255,32 @@ def test_while_an_app_runs(tmp_path):
     RUNNING.clear()
     core._check_automation()
     assert core.shown() == "12" and core.GetActiveRules() == []
+
+
+def test_colours_follow_every_change(tmp_path):
+    core = _service(tmp_path)
+    core._runner = type("Runner", (), {"paused": False, "resume": lambda s: None, "start": lambda s, a: None})()
+    core._apply_all()
+    assert core._theming.asked == [("1", True, True), ("2", False, True)]  # the first after a start
+    core._theming.asked.clear()
+    core._apply_all()
+    assert not core._theming.asked
+    RUNNING.add("steam")
+    _set(core, _rule(target=str(tmp_path / "3"), monitors=["B"]))
+    assert core._theming.asked == [("3", False, False)]
+    assert core.SetWallpaper("A", str(tmp_path / "1"))  # the same again, for a tool that failed
+    assert core._theming.asked[1:] == [("1", True, False)]
+
+
+def test_colours_go_back_with_a_wallpaper_that_fails(tmp_path, monkeypatch):
+    core = _service(tmp_path)
+    core._runner = type("Runner", (), {"paused": False, "resume": lambda s: None, "start": lambda s, a: None})()
+    core._apply_all()
+    core.SetWallpaper("A", str(tmp_path / "4"))
+    monkeypatch.setattr(service.GLib, "idle_add", lambda call: call())
+    core._on_wallpaper_failed("A", str(tmp_path / "4"), str(tmp_path / "1"))
+    assert core.shown() == "12"
+    assert core._theming.asked[2:] == [("4", True, False), ("1", True, False)]
 
 
 def test_own_choice_counts_more_than_a_rule(tmp_path):

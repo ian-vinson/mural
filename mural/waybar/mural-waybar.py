@@ -15,6 +15,7 @@ Add to your Waybar config:
 """
 
 import json
+from html import escape
 from pathlib import Path
 
 PALETTE_FILE = Path("~/.cache/mural/current_palette.json").expanduser()
@@ -35,7 +36,7 @@ def main() -> None:
 
     colors = data.get("colors", [])
     wallpaper = data.get("wallpaper", "")
-    name = data.get("name", Path(wallpaper).name if wallpaper else "")
+    name = data.get("name") or Path(wallpaper).name
 
     dominant = colors[0] if colors else "#888888"
 
@@ -47,8 +48,8 @@ def main() -> None:
     )
 
     output = {
-        "text": f"{dot} {short_name}",
-        "tooltip": f"<b>{name}</b>\n{swatch_line}\n{wallpaper}",
+        "text": f"{dot} {escape(short_name)}",
+        "tooltip": f"<b>{escape(name)}</b>\n{swatch_line}\n{escape(wallpaper)}",
         "class": "mural",
         "percentage": 0,
     }

@@ -32,16 +32,18 @@ to the Core Service immediately via D-Bus when Save is clicked.
 from __future__ import annotations
 
 import json
+import logging
 import os
 import shutil
 import subprocess
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from pathlib import Path
 from typing import Any
 
 from PySide6.QtCore import Qt, QSize, QTime, QTimer, Signal
 from PySide6.QtGui import QPixmap
 from PySide6.QtWidgets import (
+    QApplication,
     QButtonGroup,
     QCheckBox,
     QComboBox,
@@ -71,11 +73,18 @@ from PySide6.QtWidgets import (
 )
 
 from mural.backend import quality, steam, transitions
+from mural.backend.discovery import find_assets_path, find_lwe_binary
 from mural.backend.features import engine_problem
 from mural.backend.runner import DECODERS, RENDER_DEBUG_TYPES
+from mural.core import login_screen
 from mural.gui.automation import AutomationBox, WallpaperChooser, title_of
 from mural.gui.settings_pages import ALSO, SettingsPages
 from mural.gui.transition_picker import TransitionPicker, can_show_transitions
+from mural.gui.workers import Worker
+from mural.utils import hyprland, matugen, openrgb
+from mural.utils.tools import ToolError, find
+
+logger = logging.getLogger(__name__)
 
 _POWER_PRESETS = {
     "Gaming":  {
@@ -150,6 +159,8 @@ _DEFAULT_SETTINGS: dict[str, Any] = {
     "pywal_source": "disabled",
     "show_now_playing": True,
     "mpris_to_wallpaper": False,
+    "matugen_sync": False,
+    "hyprland_sync": False,
     "openrgb_sync": False,
     "openrgb_color_source": "dominant",
     "screensaver_enabled": False,
@@ -204,7 +215,7 @@ _ON_PAGE: dict[str, tuple[str, ...]] = {
         "transition", "transition_ms", "transition_pool", "playlist_interval_minutes", "time_schedule_enabled",
         "time_schedule", "activity_sync_enabled", "activity_wallpapers",
     ),
-    COLOURS: ("pywal_source", "openrgb_sync", "openrgb_color_source"),
+    COLOURS: ("pywal_source", "matugen_sync", "hyprland_sync", "openrgb_sync", "openrgb_color_source"),
     DESKTOP: (
         "plasma_desktop_integration", "show_now_playing", "mpris_to_wallpaper", "auto_sddm_update",
         "screensaver_enabled", "screensaver_timeout_minutes",
@@ -291,6 +302,25 @@ def _service_is_enabled() -> bool:
 # Settings tab
 # ---------------------------------------------------------------------------
 
+class _LoginWorker(Worker):
+    """Changes the login screen, which can take as long as typing a password."""
+
+    done = Signal(str)
+
+    def __init__(self, change: Callable[[], str]) -> None:
+        super().__init__()
+        self._change = change
+
+    def run(self) -> None:
+        try:
+            self.done.emit(f"✓ {self._change()}")
+        except ToolError as exc:
+            self.done.emit(f"⚠ {exc}")
+        except Exception as exc:
+            logger.exception("The login screen couldn't be changed")
+            self.done.emit(f"⚠ The login screen couldn't be changed: {exc}")
+
+
 def _form(title: str) -> tuple[QGroupBox, QFormLayout]:
     """A group of settings, one in each row."""
     box = QGroupBox(title)
@@ -369,6 +399,7 @@ class SettingsTab(QWidget):
         outer.setContentsMargins(0, 0, 0, 0)
         outer.setSpacing(0)
 
+        self._tool_results: dict[str, tuple[QLabel, str]] = {}
         self._automation = AutomationBox(self._core)
         self._dev_section = self._build_developer_section()
         self._dev_section.hide()
@@ -382,7 +413,8 @@ class SettingsTab(QWidget):
                        self._build_movement_section(), self._build_speed_section())),
             (CHANGING, (self._build_transition_section(), self._build_playlist_section(),
                         self._build_schedule_section(), self._automation, self._build_activities_section())),
-            (COLOURS, (self._build_pywal_section(), self._build_openrgb_section(), self._build_waybar_section())),
+            (COLOURS, (self._build_openrgb_section(), self._build_pywal_section(), self._build_matugen_section(),
+                       self._build_waybar_section(), self._build_hyprland_section())),
             (DESKTOP, (self._build_icons_section(), self._build_now_playing_section(), self._build_hotkeys_section(),
                        self._build_login_section(), self._build_screensaver_section())),
             (ADVANCED, (self._build_engine_section(), self._build_textures_section(), self._build_older_section(),
@@ -390,6 +422,11 @@ class SettingsTab(QWidget):
         ):
             self._pages.add(name, groups)
         outer.addWidget(self._pages, 1)
+        # The tools run in the service, and some take a few seconds.
+        self._results_timer = QTimer(self)
+        self._results_timer.setInterval(1500)
+        self._results_timer.timeout.connect(self._show_tool_results)
+        self._pages.list.currentRowChanged.connect(self._show_tool_results)
 
         # Save / Reset bar pinned at the bottom.
         btn_bar = QHBoxLayout()
@@ -1494,6 +1531,26 @@ class SettingsTab(QWidget):
         form.addRow("", self._plasma_desktop_note)
         return box
 
+    def _tool_result(self, tool: str, form: QFormLayout, missing: str = "") -> None:
+        """A line that says what a tool did the last time, or *missing* if it isn't there."""
+        label = _note(missing)
+        self._tool_results[tool] = (label, missing)
+        form.addRow("", label)
+
+    def _show_tool_results(self) -> None:
+        """Show what the service's tools for colours and lights said."""
+        if not self.isVisible() or self._pages.current() != COLOURS:
+            return
+        try:
+            said = json.loads(self._core.GetThemeStatus()) if self._core else {}
+        except Exception:
+            said = {}
+        for tool, (label, missing) in self._tool_results.items():
+            result = said.get(tool)
+            text = missing if result is None else f"{'✓' if result['ok'] else '⚠'} {result['text']}"
+            if label.text() != text:
+                label.setText(text)
+
     def _build_pywal_section(self) -> QGroupBox:
         box, form = _form("Terminal Colours (pywal)")
         self._pywal_source_combo = QComboBox()
@@ -1501,44 +1558,39 @@ class SettingsTab(QWidget):
         self._pywal_source_combo.addItem("Primary monitor only", userData="primary")
         self._pywal_source_combo.addItem("Last monitor that changed", userData="last")
         form.addRow("Match colours to:", self._pywal_source_combo)
+        self._tool_result("pywal", form, "" if find("wal") else "pywal isn't installed.")
 
-        pywal_status = QLabel()
-        if shutil.which("wal"):
-            pywal_status.setText("pywal detected")
-            pywal_status.setStyleSheet("font-size: 11px; color: #00C853;")
-        else:
-            pywal_status.setText("pywal not found — install python-pywal")
-            pywal_status.setStyleSheet("font-size: 11px; color: #888;")
-        form.addRow("", pywal_status)
-
-        setup_toggle = QPushButton("▶ Setup guide")
-        setup_toggle.setFlat(True)
-        setup_toggle.setStyleSheet(
-            "QPushButton { font-size: 11px; color: #aaa; text-align: left;"
-            " padding: 0; border: none; background: transparent; }"
-            "QPushButton:hover { color: #ddd; }"
+        self._pywal_guide_btn = QPushButton("Setup Guide")
+        self._pywal_guide_btn.setCheckable(True)
+        form.addRow("", _row(self._pywal_guide_btn))
+        guide = _note(
+            "1. Install pywal, for example with <tt>pipx install pywal</tt>.<br>"
+            "2. Choose a monitor above and save. Terminals that are open change at once.<br>"
+            "3. For new terminals, add this line to <tt>~/.config/fish/config.fish</tt>, "
+            "<tt>~/.bashrc</tt> or <tt>~/.zshrc</tt>:<br><tt>cat ~/.cache/wal/sequences</tt>"
         )
-        setup_toggle.setCursor(Qt.CursorShape.PointingHandCursor)
+        guide.setTextFormat(Qt.TextFormat.RichText)
+        guide.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+        guide.hide()
+        self._pywal_guide_btn.toggled.connect(guide.setVisible)
+        form.addRow("", guide)
+        return box
 
-        self._pywal_guide = QLabel(
-            "1. Install pywal: <tt>pip install pywal</tt><br>"
-            "2. Run once to generate a scheme: <tt>wal -i /path/to/image.jpg</tt><br>"
-            "3. Add <tt>~/.config/wpg/formats/colors.sh</tt> to your shell profile.<br>"
-            "4. Set Pywal source above and apply a wallpaper — Mural will call <tt>wal</tt> automatically."
+    def _build_matugen_section(self) -> QGroupBox:
+        box, form = _form("Material You Colours (matugen)")
+        self._matugen_sync_chk = QCheckBox("Match the programs in matugen's settings to the wallpaper")
+        form.addRow("", self._matugen_sync_chk)
+        self._tool_result(
+            "matugen", form,
+            "matugen isn't installed." if not find("matugen") else "" if matugen.has_config() else matugen.NO_TEMPLATES,
         )
-        self._pywal_guide.setWordWrap(True)
-        self._pywal_guide.setStyleSheet("font-size: 11px; color: #888; padding-left: 8px;")
-        self._pywal_guide.hide()
+        return box
 
-        def _toggle_guide() -> None:
-            visible = not self._pywal_guide.isVisible()
-            self._pywal_guide.setVisible(visible)
-            setup_toggle.setText(("▼" if visible else "▶") + " Setup guide")
-
-        setup_toggle.clicked.connect(_toggle_guide)
-        form.addRow("", setup_toggle)
-        form.addRow("", self._pywal_guide)
-
+    def _build_hyprland_section(self) -> QGroupBox:
+        box, form = _form("Window Borders (Hyprland)")
+        self._hyprland_sync_chk = QCheckBox("Match window borders to the wallpaper")
+        form.addRow("", self._hyprland_sync_chk)
+        self._tool_result("hyprland", form, "" if hyprland.is_running() else "This only works in Hyprland.")
         return box
 
     def _build_now_playing_section(self) -> QGroupBox:
@@ -1559,9 +1611,9 @@ class SettingsTab(QWidget):
         self._openrgb_sync_chk = QCheckBox("Match the lights in your PC to the wallpaper")
         form.addRow("", self._openrgb_sync_chk)
 
-        self._openrgb_status_label = QLabel()
-        self._openrgb_status_label.setStyleSheet("font-size: 11px; color: #888;")
+        self._openrgb_status_label = _note("")
         form.addRow("Status:", self._openrgb_status_label)
+        self._tool_result("openrgb", form)
 
         self._openrgb_color_source_combo = QComboBox()
         self._openrgb_color_source_combo.addItems(["dominant", "secondary", "tertiary", "average"])
@@ -1602,39 +1654,31 @@ class SettingsTab(QWidget):
         wb_btn_row.addStretch()
         form.addRow("", wb_btn_row)
 
-        wb_info = QLabel(
-            "The module shows your current wallpaper name with a coloured dot matching "
-            "its main colour. Updates every 5 seconds."
+        wb_info = _note(
+            "The module shows the name of your wallpaper with a dot in its main colour, a few seconds "
+            "after it changes. Install it, then paste both parts into Waybar's settings, "
+            "and add \"custom/mural\" to one of its lists of modules."
         )
-        wb_info.setWordWrap(True)
-        wb_info.setStyleSheet("font-size: 11px; color: #888; padding-left: 8px;")
         form.addRow("", wb_info)
 
         return box
 
     def _refresh_openrgb_status(self) -> None:
-        from mural.utils.openrgb import is_available
-        if is_available():
-            self._openrgb_status_label.setText("Connected to OpenRGB")
-            self._openrgb_status_label.setStyleSheet("font-size: 11px; color: #00C853;")
-        else:
-            self._openrgb_status_label.setText(
-                "OpenRGB isn't running, or its SDK server is off. You can turn that on in OpenRGB."
-            )
-            self._openrgb_status_label.setStyleSheet("font-size: 11px; color: #888;")
+        self._openrgb_status_label.setText(
+            "OpenRGB is running." if openrgb.is_available()
+            else "OpenRGB isn't running, or its SDK server is off. You can turn that on in OpenRGB."
+        )
 
     def _on_test_rgb(self) -> None:
-        from mural.utils.openrgb import is_available, set_all_devices_color
-        self._refresh_openrgb_status()
-        if not is_available():
+        try:
+            count = openrgb.set_all_devices_color(255, 0, 128)
+        except ToolError as exc:
+            self._openrgb_status_label.setText(f"⚠ {exc}")
             return
-        ok = set_all_devices_color(255, 0, 128)
-        if ok:
-            self._openrgb_status_label.setText("Test sent — Mural pink (255, 0, 128)")
-            self._openrgb_status_label.setStyleSheet("font-size: 11px; color: #00C853;")
-        else:
-            self._openrgb_status_label.setText("Failed to send color")
-            self._openrgb_status_label.setStyleSheet("font-size: 11px; color: #FF5252;")
+        self._openrgb_status_label.setText(
+            f"✓ {count} {'device' if count == 1 else 'devices'} should be pink now. "
+            "The next wallpaper brings its own colour."
+        )
 
     _WAYBAR_MODULE_PATH = Path("~/.local/share/mural/waybar/mural-waybar.py").expanduser()
     _WAYBAR_CONFIG_SNIPPET = """\
@@ -1649,9 +1693,6 @@ class SettingsTab(QWidget):
 #custom-mural {
     color: inherit;
     padding: 0 8px;
-}
-#custom-mural.active {
-    color: @foreground;
 }"""
 
     def _refresh_waybar_status(self) -> None:
@@ -1662,18 +1703,16 @@ class SettingsTab(QWidget):
             self._waybar_status_label.setStyleSheet("font-size: 11px; color: #00C853;")
         else:
             self._waybar_status_label.setText(
-                "Not installed — click 'Install module' to install"
+                "Not installed"
             )
             self._waybar_status_label.setStyleSheet("font-size: 11px; color: #888;")
 
     def _on_copy_waybar_config(self) -> None:
-        from PySide6.QtWidgets import QApplication
         QApplication.clipboard().setText(self._WAYBAR_CONFIG_SNIPPET)
         self._waybar_status_label.setText("Waybar config snippet copied to clipboard")
         self._waybar_status_label.setStyleSheet("font-size: 11px; color: #00C853;")
 
     def _on_copy_waybar_css(self) -> None:
-        from PySide6.QtWidgets import QApplication
         QApplication.clipboard().setText(self._WAYBAR_CSS_SNIPPET)
         self._waybar_status_label.setText("CSS snippet copied to clipboard")
         self._waybar_status_label.setStyleSheet("font-size: 11px; color: #00C853;")
@@ -1701,30 +1740,76 @@ class SettingsTab(QWidget):
     # ------------------------------------------------------------------
 
     def _build_login_section(self) -> QGroupBox:
-        box, form = _form("Login Screen (SDDM)")
-        form.addRow("", _note("Only works if SDDM is the program that shows your login screen."))
+        box, form = _form("Login Screen")
+        self._login_screen = login_screen.detect()
+        self._login_set_btn = QPushButton("Show Wallpaper on Login Screen")
+        self._login_set_btn.setProperty(ALSO, "sddm plasma login manager lightdm gdm background")
+        self._login_set_btn.clicked.connect(self._on_set_login_background)
+        self._login_undo_btn = QPushButton("Undo")
+        self._login_undo_btn.setToolTip("Put the login screen back as it was")
+        self._login_undo_btn.clicked.connect(self._on_undo_login_background)
+        form.addRow("", _row(self._login_set_btn, self._login_undo_btn))
         self._auto_sddm_update_chk = QCheckBox("Update the login screen's picture whenever the screen locks")
         self._auto_sddm_update_chk.setProperty(ALSO, "sddm lock screen auto-update")
         form.addRow("", self._auto_sddm_update_chk)
-        form.addRow("", _note(
-            "Mural takes a picture of your wallpaper and makes it the login screen's background. "
-            "This asks for your password."
+        self._login_status_label = _note(self._login_screen.problem or (
+            f"Your login screen comes from {self._login_screen.name}. Mural takes a picture of the wallpaper on your "
+            "primary monitor, in a window that opens for a few seconds. It asks for your password the first time only."
         ))
-        self._sddm_lock_status_label = _note("Not yet captured")
-        form.addRow("Last picture:", self._sddm_lock_status_label)
-
-        capture_btn = QPushButton("Take Picture Now")
-        capture_btn.clicked.connect(self._on_capture_sddm_now)
-        sddm_btn = QPushButton("Set as Login Background…")
-        sddm_btn.clicked.connect(self._on_set_sddm_background)
-        self._sddm_copy_cmd: str = ""
-        self._sddm_copy_btn = QPushButton("Copy Command")
-        self._sddm_copy_btn.hide()
-        self._sddm_copy_btn.clicked.connect(self._on_copy_sddm_cmd)
-        form.addRow("", _row(capture_btn, sddm_btn, self._sddm_copy_btn))
-        self._login_status_label = _note("")
         form.addRow("", self._login_status_label)
+        self._login_worker: _LoginWorker | None = None
+        self._show_login_buttons()
         return box
+
+    def _show_login_buttons(self) -> None:
+        busy = self._login_worker is not None
+        self._login_set_btn.setEnabled(not busy and not self._login_screen.problem)
+        self._auto_sddm_update_chk.setEnabled(not self._login_screen.problem)
+        self._login_undo_btn.setEnabled(not busy)
+        self._login_undo_btn.setVisible(login_screen.can_undo())
+
+    def _on_set_login_background(self) -> None:
+        engine = find_lwe_binary()
+        try:
+            wallpaper = str(self._core.GetCurrentWallpaper(self._primary_monitor())) if self._core else ""
+        except Exception:
+            wallpaper = ""
+        if engine is None or not wallpaper:
+            self._login_status_label.setText(
+                "⚠ The program that draws wallpapers is missing." if engine is None else "⚠ Show a wallpaper first.")
+            return
+        assets = find_assets_path()
+        screen = QApplication.primaryScreen()
+        size = screen.size() * screen.devicePixelRatio()
+
+        def change() -> str:
+            picture = login_screen.picture_of(
+                wallpaper, str(engine), str(assets) if assets else None, (size.width(), size.height()))
+            login_screen.set_background(picture, self._login_screen)
+            return "Your login screen shows this wallpaper from the next login on."
+
+        self._change_login_screen("Taking a picture of the wallpaper…", change)
+
+    def _on_undo_login_background(self) -> None:
+        self._change_login_screen("Putting the login screen back…", login_screen.undo)
+
+    def _change_login_screen(self, doing: str, change: Callable[[], str]) -> None:
+        self._login_status_label.setText(doing)
+        self._login_worker = worker = _LoginWorker(change)
+        worker.done.connect(self._on_login_screen_changed)
+        worker.finished.connect(worker.deleteLater)
+        self._show_login_buttons()
+        worker.start()
+
+    def _on_login_screen_changed(self, text: str) -> None:
+        self._login_worker = None
+        self._login_status_label.setText(text)
+        self._show_login_buttons()
+
+    def _primary_monitor(self) -> str:
+        monitors = [str(monitor) for monitor in self._core.GetMonitors()]
+        primary = QApplication.primaryScreen().name()
+        return primary if primary in monitors else (monitors or [""])[0]
 
     def _build_screensaver_section(self) -> QGroupBox:
         box, form = _form("Screensaver")
@@ -1743,48 +1828,6 @@ class SettingsTab(QWidget):
         self._screensaver_status_label = _note("")
         form.addRow("", self._screensaver_status_label)
         return box
-
-    @staticmethod
-    def _detect_sddm_theme() -> str:
-        import configparser
-        for conf_path in (
-            Path("/etc/sddm.conf"),
-            Path("/etc/sddm.conf.d/sddm.conf"),
-            Path("/usr/lib/sddm/sddm.conf.d/sddm.conf"),
-        ):
-            if conf_path.exists():
-                try:
-                    cfg = configparser.ConfigParser()
-                    cfg.read(str(conf_path))
-                    theme = cfg.get("Theme", "Current", fallback="")
-                    if theme:
-                        return theme
-                except Exception:
-                    pass
-        return ""
-
-    def _on_capture_sddm_now(self) -> None:
-        """Trigger an immediate SDDM screenshot via the Core Service."""
-        if not self._core:
-            self._sddm_lock_status_label.setText("Mural's helper isn't running")
-            self._sddm_lock_status_label.setStyleSheet("font-size: 11px; color: #FF5252;")
-            return
-        self._sddm_lock_status_label.setText("Capturing…")
-        self._sddm_lock_status_label.setStyleSheet("font-size: 11px; color: #888;")
-        try:
-            ok = bool(self._core.CaptureSddmScreenshot())
-        except Exception as exc:
-            self._sddm_lock_status_label.setText(f"Error: {exc}")
-            self._sddm_lock_status_label.setStyleSheet("font-size: 11px; color: #FF5252;")
-            return
-        import datetime
-        ts = datetime.datetime.now().strftime("%H:%M:%S")
-        if ok:
-            self._sddm_lock_status_label.setText(f"Last updated: {ts}")
-            self._sddm_lock_status_label.setStyleSheet("font-size: 11px; color: #00C853;")
-        else:
-            self._sddm_lock_status_label.setText(f"Capture failed at {ts}")
-            self._sddm_lock_status_label.setStyleSheet("font-size: 11px; color: #FF5252;")
 
     def _on_install_screensaver(self) -> None:
         dest = Path("~/.local/share/kservices5/ScreenSavers").expanduser()
@@ -1809,85 +1852,6 @@ class SettingsTab(QWidget):
         except Exception as exc:
             self._screensaver_status_label.setText(f"Install failed: {exc}")
             self._screensaver_status_label.setStyleSheet("font-size: 11px; color: #FF5252;")
-
-    def _on_set_sddm_background(self) -> None:
-        import threading
-        from mural.backend.discovery import find_lwe_binary
-
-        binary = find_lwe_binary()
-        if not binary:
-            self._login_status_label.setText("The engine is missing.")
-            return
-
-        wallpaper = ""
-        if self._core:
-            try:
-                monitors = list(self._core.GetMonitors())
-                if monitors:
-                    wallpaper = self._core.GetCurrentWallpaper(monitors[0]) or ""
-            except Exception:
-                pass
-
-        if not wallpaper:
-            self._login_status_label.setText("No wallpaper currently active.")
-            return
-
-        output_dir = Path("~/.local/share/mural").expanduser()
-        output_dir.mkdir(parents=True, exist_ok=True)
-        output_path = output_dir / "sddm_background.jpg"
-        self._login_status_label.setText("Capturing screenshot…")
-        self._login_status_label.setStyleSheet("font-size: 11px; color: #888;")
-        self._sddm_copy_btn.hide()
-
-        def _worker() -> None:
-            import subprocess as _sp
-            try:
-                result = _sp.run(
-                    [str(binary), "--screenshot", str(output_path),
-                     "--screenshot-delay", "2", "--bg", wallpaper],
-                    timeout=15, capture_output=True,
-                )
-                if result.returncode == 0 and output_path.exists():
-                    theme = self._detect_sddm_theme()
-                    if theme:
-                        cmd = (
-                            f"sudo cp {output_path} "
-                            f"/usr/share/sddm/themes/{theme}/background.jpg"
-                        )
-                        self._sddm_copy_cmd = cmd
-                        msg = f"Saved: {output_path}\nTheme: {theme}\nRun: {cmd}"
-                        self._sddm_copy_btn.show()
-                    else:
-                        msg = f"Saved: {output_path}\n(SDDM theme not detected — copy manually)"
-                    self._login_status_label.setText(msg)
-                    self._login_status_label.setStyleSheet(
-                        "font-size: 11px; color: #00C853;"
-                    )
-                else:
-                    self._login_status_label.setText("Screenshot failed.")
-                    self._login_status_label.setStyleSheet(
-                        "font-size: 11px; color: #FF5252;"
-                    )
-            except _sp.TimeoutExpired:
-                self._login_status_label.setText("Screenshot timed out.")
-                self._login_status_label.setStyleSheet(
-                    "font-size: 11px; color: #FF5252;"
-                )
-            except Exception as exc:
-                self._login_status_label.setText(f"Error: {exc}")
-                self._login_status_label.setStyleSheet(
-                    "font-size: 11px; color: #FF5252;"
-                )
-
-        threading.Thread(target=_worker, daemon=True, name="sddm-screenshot").start()
-
-    def _on_copy_sddm_cmd(self) -> None:
-        if self._sddm_copy_cmd:
-            from PySide6.QtWidgets import QApplication
-            QApplication.clipboard().setText(self._sddm_copy_cmd)
-            self._login_status_label.setText(
-                self._login_status_label.text() + "\n✓ Copied to clipboard"
-            )
 
     # ------------------------------------------------------------------
     # App Rules section
@@ -1982,7 +1946,6 @@ class SettingsTab(QWidget):
     def _on_generate_thumbnails(self) -> None:
         """Generate thumbnails for wallpapers that have none, in a background thread."""
         import threading
-        from mural.backend.discovery import find_lwe_binary
         from mural.utils.thumbnail_gen import generate_thumbnail, thumbnail_cache_path
 
         binary = find_lwe_binary()
@@ -2281,6 +2244,8 @@ class SettingsTab(QWidget):
         self._pywal_source_combo.setCurrentIndex(max(idx, 0))
         self._show_now_playing_chk.setChecked(s.get("show_now_playing", True))
         self._mpris_to_wallpaper_chk.setChecked(s.get("mpris_to_wallpaper", False))
+        self._matugen_sync_chk.setChecked(s.get("matugen_sync", False))
+        self._hyprland_sync_chk.setChecked(s.get("hyprland_sync", False))
         self._openrgb_sync_chk.setChecked(s.get("openrgb_sync", False))
         rgb_src = s.get("openrgb_color_source", "dominant")
         rgb_idx = self._openrgb_color_source_combo.findText(rgb_src)
@@ -2408,6 +2373,8 @@ class SettingsTab(QWidget):
             "pywal_source": self._pywal_source_combo.currentData(),
             "show_now_playing": self._show_now_playing_chk.isChecked(),
             "mpris_to_wallpaper": self._mpris_to_wallpaper_chk.isChecked(),
+            "matugen_sync": self._matugen_sync_chk.isChecked(),
+            "hyprland_sync": self._hyprland_sync_chk.isChecked(),
             "openrgb_sync": self._openrgb_sync_chk.isChecked(),
             "openrgb_color_source": self._openrgb_color_source_combo.currentText(),
             "screensaver_enabled": self._screensaver_enabled_chk.isChecked(),
@@ -2501,6 +2468,8 @@ class SettingsTab(QWidget):
 
     def showEvent(self, event) -> None:
         super().showEvent(event)
+        self._results_timer.start()
+        self._show_tool_results()
         self._refresh_profiles()
         self._refresh_gpu_info()
         if self._core and not self._activity_rows:
@@ -2510,6 +2479,7 @@ class SettingsTab(QWidget):
     def hideEvent(self, event) -> None:
         super().hideEvent(event)
         self._watch.stop()
+        self._results_timer.stop()
 
     def show_engine_abilities(self, status: dict[str, Any]) -> None:
         """Show which settings matter with the engine and desktop in use.

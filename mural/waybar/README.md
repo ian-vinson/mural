@@ -6,7 +6,7 @@ Shows the current wallpaper name with a colored dot matching its dominant color.
 
 ### Automatic (from Mural Settings)
 
-Open the Mural GUI → Settings → Linux Integration → Waybar → click **Install module**.
+Open the Mural GUI → Settings → Colours and Lights → Waybar → **Install module**.
 
 ### Manual
 
@@ -35,28 +35,19 @@ Then add `"custom/mural"` to your modules list (e.g. `"modules-right"`).
 
 ## CSS
 
-Import the stylesheet in your `~/.config/waybar/style.css`:
-
-```css
-@import "~/.local/share/mural/waybar/mural-waybar.css";
-```
-
-Or copy the rules manually:
+Add to `~/.config/waybar/style.css`:
 
 ```css
 #custom-mural {
     color: inherit;
     padding: 0 8px;
 }
-#custom-mural.active {
-    color: @foreground;
-}
 ```
 
 ## How it works
 
-1. When you export a palette in Mural (Library tab → **Export**), Mural writes
-   `~/.cache/mural/current_palette.json` with the dominant colors.
+1. When the wallpaper on your primary monitor changes, Mural writes its name and
+   dominant colors to `~/.cache/mural/current_palette.json`.
 2. The Waybar module reads this file every 5 seconds (configurable via `interval`).
 3. The colored dot (⬤) is rendered in Pango markup using the dominant color.
 4. The tooltip shows all palette swatches and the wallpaper path.

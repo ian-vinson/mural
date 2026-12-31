@@ -735,15 +735,6 @@ class _PreviewPanel(QWidget):
         if not self._current_palette or not self._current_info:
             return
         QApplication.clipboard().setText("\n".join(self._current_palette))
-        cache_dir = Path.home() / ".cache" / "mural"
-        cache_dir.mkdir(parents=True, exist_ok=True)
-        (cache_dir / "current_palette.json").write_text(
-            json.dumps({
-                "colors": self._current_palette,
-                "wallpaper": self._current_info.path,
-            }, indent=2),
-            encoding="utf-8",
-        )
         self._export_btn.setText("✓ Copied")
         QTimer.singleShot(1500, lambda: self._export_btn.setText("Export"))
 

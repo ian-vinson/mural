@@ -59,8 +59,9 @@ from mural.backend import quality, steam, transitions
 from mural.backend.discovery import DiscoveryResult, discover, find_lwe_binary
 from mural.backend.runner import RUNTIME_DIR, BackendRunner, WallpaperAssignment
 from mural.config import config as _cfg, DOWNLOAD_DIR
-from mural.core import automation, shortcuts, wallpapers
+from mural.core import automation, login_screen, shortcuts, wallpapers
 from mural.core.automation import Rule, RuleStore, Watch
+from mural.core.theming import Theming
 from mural.core.library import LibraryState, extra_folders
 from mural.core import options
 from mural.core.playlist import PlaylistStore
@@ -273,11 +274,8 @@ class IMuralCore:
         """Return JSON array [{id, name}] of KDE activities, or '[]' on non-Plasma desktops."""
         ...
 
-    def CaptureSddmScreenshot(self) -> Bool:
-        """Capture the current wallpaper as a JPEG and push it to the SDDM background path.
-
-        Returns ``True`` on success, ``False`` if lwe is not available or the capture failed.
-        """
+    def GetThemeStatus(self) -> Str:
+        """What the tools for colours and lights said the last time, as JSON {tool: {ok, text}}."""
         ...
 
     # ------------------------------------------------------------------
@@ -353,6 +351,9 @@ class MuralCoreService(IMuralCore):
         self._battery_timer_id: int | None = None
         self._app_timer_id: int | None = None
 
+        # Other programs that match the wallpaper, and the wallpapers they match: monitor → path
+        self._matched: dict[str, str] | None = None
+
         # Automation
         self._init_automation()
         self._rules.load()
@@ -381,6 +382,7 @@ class MuralCoreService(IMuralCore):
         self._sleep_sub_id: int | None = None
 
         _cfg.load()
+        self._theming = Theming(_cfg.get)
         if discovery.binary is not None:
             self._runner = self._create_runner(discovery.binary)
 
@@ -440,6 +442,8 @@ class MuralCoreService(IMuralCore):
         self._login_pending = automation.is_new_session(RUNTIME_DIR)
         self._check_automation(initial=True)
         self._apply_all()
+        if self._matched is None:
+            self._matched = {}  # nothing to show yet, so the first wallpaper is a new one
         self._update_automation_timer()
         GLib.timeout_add_seconds(_MONITOR_RETRY_SECONDS, self._retry_without_monitors)
         self._update_tick_timer()
@@ -502,18 +506,28 @@ class MuralCoreService(IMuralCore):
 
     def _apply_and_match(self, path: str, monitors: list[str]) -> bool:
         """Show the assignments, and match other colours to *path*, new on *monitors*."""
-        result = self._apply_all()
-        if result:
-            pywal_source = str(_cfg.get("pywal_source", "disabled"))
-            if pywal_source == "last":
-                self._run_pywal_async(path)
-            elif pywal_source == "primary":
-                primary = self._monitor_manager.primary_monitor()
-                if primary is None or primary.name in monitors:
-                    self._run_pywal_async(path)
-            if bool(_cfg.get("openrgb_sync", False)):
-                self._run_openrgb_async(path)
-        return result
+        for monitor in monitors:
+            if self._matched:
+                self._matched.pop(monitor, None)  # also if it's the same wallpaper again
+        return self._apply_all()
+
+    def _match_colours(self) -> None:
+        """Let other programs follow the wallpapers that have changed, for whatever reason."""
+        shown = {a.monitor_name: a.wallpaper for a in self._monitor_manager.active_assignments()}
+        starting = self._matched is None
+        before, self._matched = self._matched or {}, shown
+        primary = self._monitor_manager.primary_monitor()
+        main = primary.name if primary and primary.name in shown else next(iter(shown), "")
+        for monitor, path in shown.items():
+            if before.get(monitor) != path:
+                self._theming.changed(path, main_monitor=monitor == main, starting=starting)
+
+    def _main_wallpaper(self) -> str:
+        primary = self._monitor_manager.primary_monitor()
+        return (primary and self._shown_on(primary.name)) or next(iter((self._matched or {}).values()), "")
+
+    def GetThemeStatus(self) -> str:  # type: ignore[override]
+        return json.dumps(self._theming.status())
 
     def _assign(self, monitor: str, path: str) -> None:
         self._monitor_manager.assign_wallpaper(monitor, path)
@@ -797,6 +811,7 @@ class MuralCoreService(IMuralCore):
             )
             if binary is not None:
                 self._runner.use_engine(binary)
+        self._theming.settings_changed(self._main_wallpaper())
         self._check_window_state_pause()
         self._manage_plasma_desktops()
         self._update_tick_timer()
@@ -994,6 +1009,7 @@ class MuralCoreService(IMuralCore):
         ]
         try:
             self._runner.start(assignments)
+            self._match_colours()
             return True
         except Exception as exc:
             logger.error("Failed to start lwe: %s", exc)
@@ -1053,6 +1069,7 @@ class MuralCoreService(IMuralCore):
                 self._release([monitor])
             elif assignment is not None and assignment.wallpaper == failed:
                 self._monitor_manager.assign_wallpaper(monitor, kept)
+            self._match_colours()
             return False
 
         GLib.idle_add(_restore)
@@ -1101,56 +1118,6 @@ class MuralCoreService(IMuralCore):
     def _on_lwe_exit(self, returncode: int) -> None:
         logger.warning("lwe exited unexpectedly (returncode=%d); auto-restart handled by runner",
                        returncode)
-
-    def _run_pywal_async(self, wallpaper_path: str) -> None:
-        """Apply pywal in a daemon thread so wallpaper switching is not blocked."""
-        from mural.utils.palette import apply_pywal
-
-        def _worker() -> None:
-            preview = _find_preview_image(wallpaper_path)
-            if not preview:
-                logger.debug("pywal: no preview image found in %s", wallpaper_path)
-                return
-            ok = apply_pywal(preview)
-            if ok:
-                logger.info("pywal: applied theme from %s", preview)
-            else:
-                logger.debug("pywal: not available or returned non-zero")
-
-        threading.Thread(target=_worker, daemon=True, name="pywal-worker").start()
-
-    def _run_openrgb_async(self, wallpaper_path: str) -> None:
-        """Sync RGB lighting to the wallpaper palette in a background thread."""
-        color_source = str(_cfg.get("openrgb_color_source", "dominant"))
-
-        def _worker() -> None:
-            try:
-                from mural.utils.openrgb import is_available, set_color_from_hex
-                from mural.utils.palette import extract_palette
-                if not is_available():
-                    return
-                palette = extract_palette(wallpaper_path)
-                if not palette:
-                    return
-                source_idx = {"dominant": 0, "secondary": 1, "tertiary": 2}.get(
-                    color_source, 0
-                )
-                if color_source == "average":
-                    parts = [c.lstrip("#") for c in palette if len(c.lstrip("#")) == 6]
-                    if not parts:
-                        return
-                    r = int(sum(int(h[0:2], 16) for h in parts) / len(parts))
-                    g = int(sum(int(h[2:4], 16) for h in parts) / len(parts))
-                    b = int(sum(int(h[4:6], 16) for h in parts) / len(parts))
-                    hex_color = f"#{r:02x}{g:02x}{b:02x}"
-                else:
-                    hex_color = palette[min(source_idx, len(palette) - 1)]
-                set_color_from_hex(hex_color)
-                logger.debug("OpenRGB: set color %s from %s", hex_color, color_source)
-            except Exception as exc:
-                logger.debug("OpenRGB worker failed: %s", exc)
-
-        threading.Thread(target=_worker, daemon=True, name="openrgb-sync").start()
 
     def _on_mpris_tick(self) -> bool:
         """Poll MPRIS every 5 seconds and update cached media info."""
@@ -1319,71 +1286,23 @@ class MuralCoreService(IMuralCore):
         except Exception:
             return
         if active and bool(_cfg.get("auto_sddm_update", False)):
-            logger.info("Screen locked — triggering SDDM screenshot")
-            threading.Thread(
-                target=self._capture_sddm_screenshot, daemon=True, name="sddm-lock-shot"
-            ).start()
+            threading.Thread(target=self._update_login_picture, daemon=True, name="login-picture").start()
 
-    def _capture_sddm_screenshot(self) -> bool:
-        """Capture the current wallpaper frame and push it to the SDDM background path.
-
-        Returns True on success.  Safe to call from any thread.
-        """
-        import subprocess as _sp
-
-        binary = self._runner.binary if self._runner else None
-        if not binary:
-            logger.debug("sddm-screenshot: lwe binary not found")
-            return False
-
-        assets = self._discovery.assets_path
-        monitors = self.GetMonitors()
-        if not monitors:
-            logger.debug("sddm-screenshot: no monitors")
-            return False
-        assignment = self._monitor_manager.get_assignment(monitors[0])
-        wallpaper = assignment.wallpaper if assignment else ""
-        if not wallpaper:
-            logger.debug("sddm-screenshot: no wallpaper active")
-            return False
-
-        out_path = Path("~/.local/share/mural/sddm_lock.jpg").expanduser()
-        out_path.parent.mkdir(parents=True, exist_ok=True)
-
-        cmd = [str(binary)]
-        if assets:
-            cmd += ["--assets-dir", str(assets)]
-        cmd += [
-            "--screenshot", str(out_path),
-            "--screenshot-delay", "1",
-            "--bg", wallpaper,
-        ]
+    def _update_login_picture(self) -> None:
+        """Take a new picture for the login screen, if it shows one from Mural. Never asks for a password."""
         try:
-            result = _sp.run(cmd, timeout=10, capture_output=True)
-            if result.returncode != 0 or not out_path.exists():
-                logger.warning("sddm-screenshot: lwe exited with rc=%d", result.returncode)
-                return False
-            logger.info("sddm-screenshot: saved %s", out_path)
+            screen = login_screen.detect()
+            wallpaper = self._main_wallpaper()
+            if not self._runner or not wallpaper or not login_screen.in_use(screen):
+                return
+            primary = self._monitor_manager.primary_monitor()
+            size = (primary.width, primary.height) if primary and primary.width else (1920, 1080)
+            assets = self._discovery.assets_path
+            picture = login_screen.picture_of(wallpaper, str(self._runner.binary), str(assets) if assets else None, size)
+            if login_screen.update_picture(picture, screen):
+                logger.info("The login screen has a new picture")
         except Exception as exc:
-            logger.debug("sddm-screenshot: error: %s", exc)
-            return False
-
-        sddm_bg = _detect_sddm_background_path()
-        if sddm_bg is None:
-            logger.info("sddm-screenshot: could not detect background path")
-            return True  # screenshot succeeded, just no place to copy it
-
-        try:
-            import subprocess as _sp2
-            _sp2.Popen(["pkexec", "cp", str(out_path), str(sddm_bg)])
-            logger.info("sddm-screenshot: pkexec copy → %s", sddm_bg)
-        except Exception as exc:
-            logger.debug("sddm-screenshot: pkexec failed: %s", exc)
-        return True
-
-    def CaptureSddmScreenshot(self) -> bool:  # type: ignore[override]
-        """D-Bus method: capture wallpaper screenshot and update SDDM background."""
-        return self._capture_sddm_screenshot()
+            logger.warning("The login screen has no new picture: %s", exc)
 
     def _on_activity_changed(
         self, connection, sender, object_path, interface_name, signal_name, parameters, user_data
@@ -2048,59 +1967,6 @@ class MuralCoreService(IMuralCore):
 # ---------------------------------------------------------------------------
 # Module-level helpers
 # ---------------------------------------------------------------------------
-
-def _detect_sddm_background_path() -> "Path | None":
-    """Return the SDDM background file path to overwrite, or None if undetectable.
-
-    Reads ``Background=`` from ``[Theme]`` in ``/etc/sddm.conf`` and
-    ``/etc/sddm.conf.d/*.conf``.  Falls back to the Breeze theme path.
-    """
-    import configparser
-    import glob
-
-    for conf_path in ["/etc/sddm.conf"] + sorted(glob.glob("/etc/sddm.conf.d/*.conf")):
-        try:
-            cfg = configparser.ConfigParser()
-            cfg.read(conf_path)
-            bg = cfg.get("Theme", "Background", fallback=None)
-            if bg:
-                return Path(bg)
-        except Exception:
-            pass
-    return Path("/usr/share/sddm/themes/breeze/background.jpg")
-
-
-_PREVIEW_NAMES = (
-    "preview.jpg", "preview.png", "preview.gif",
-    "thumbnail.jpg", "thumbnail.png",
-)
-
-
-def _find_preview_image(wallpaper_dir: str) -> str | None:
-    """Return the path to the best preview image for *wallpaper_dir*, or None.
-
-    Checks ``project.json`` first, then falls back to common filenames.
-    """
-    p = Path(wallpaper_dir)
-    if not p.is_dir():
-        return None
-    proj = p / "project.json"
-    if proj.exists():
-        try:
-            data = json.loads(proj.read_text(encoding="utf-8"))
-            preview = data.get("preview", "")
-            if preview:
-                candidate = p / preview
-                if candidate.exists():
-                    return str(candidate)
-        except Exception:
-            pass
-    for name in _PREVIEW_NAMES:
-        candidate = p / name
-        if candidate.exists():
-            return str(candidate)
-    return None
-
 
 # ---------------------------------------------------------------------------
 # Bus registration and main loop

@@ -134,7 +134,7 @@ def test_file_for_kde_lists_every_action(tmp_path, monkeypatch):
     monkeypatch.setenv("XDG_DATA_HOME", str(tmp_path))
     from mural.gui import settings_tab
 
-    monkeypatch.setattr(settings_tab.shutil, "which", lambda name: "/x/mural-cli" if name == "mural-cli" else None)
+    monkeypatch.setattr(settings_tab.shutil, "which", lambda name, **_: "/x/mural-cli" if name == "mural-cli" else None)
     SettingsTab()._on_install_hotkeys()
     file = configparser.ConfigParser(interpolation=None)
     file.optionxform = str
