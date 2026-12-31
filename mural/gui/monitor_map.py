@@ -10,14 +10,18 @@ from __future__ import annotations
 from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Any
 
 from PySide6.QtCore import QRect, QRectF, QSize, Qt, Signal
-from PySide6.QtGui import QColor, QFontMetrics, QImageReader, QLinearGradient, QPainter, QPainterPath, QPen, QPixmap
+from PySide6.QtGui import QColor, QFontMetrics, QLinearGradient, QPainter, QPainterPath, QPen
 from PySide6.QtWidgets import QAbstractButton, QSizePolicy, QWidget
 
-from mural.gui import look, monitors
+from mural.core import options
+from mural.gui import look, monitors, placed
 from mural.gui.automation import title_of
-from mural.utils import thumbnail_gen
+from mural.utils import real_picture, thumbnail_gen
+from mural.utils.properties import resolve
+from mural.utils.real_picture import Wanted
 
 _GAP = 6
 _LARGEST_HEIGHT = 420
@@ -33,11 +37,15 @@ class Showing:
         wallpaper: Its path, or an empty text.
         playlist: Name of the playlist it comes from.
         state: "Paused", "Stopped" and the like, or an empty text.
+        across: The size of all monitors together, if the wallpaper goes across them.
+        options_of: The monitor whose options count, if it isn't this one.
     """
 
     wallpaper: str = ""
     playlist: str = ""
     state: str = ""
+    across: QSize | None = None
+    options_of: str = ""
 
 
 class _Tile(QAbstractButton):
@@ -49,32 +57,60 @@ class _Tile(QAbstractButton):
         self.chosen = False
         self._showing: Showing | None = None
         self._title = ""
-        self._picture_file: Path | None = None
-        self._picture = QPixmap()
-        self._fitted = QPixmap()
+        self.wanted: Wanted | None = None
+        # All monitors together, seen from this one
+        self.whole = QRectF()
+        self._shown = placed.Shown()
+        self._file: tuple[Path | None, bool] = None, False
+        self._size = self._screen = _USUAL
+        self._display: dict[str, Any] = {}
         self.setCursor(Qt.CursorShape.PointingHandCursor)
         self.setAttribute(Qt.WidgetAttribute.WA_Hover, True)
 
     def tell(self, showing: Showing) -> None:
         """Show *showing*. The picture is only read again if it's another one."""
-        file = thumbnail_gen.picture_of(showing.wallpaper) if showing.wallpaper else None
-        if file != self._picture_file:
-            self._picture_file, self._picture, self._fitted = file, QPixmap(), QPixmap()
-            if file is not None:
-                reader = QImageReader(str(file))
-                reader.setDecideFormatFromContent(True)
-                image = reader.read()
-                self._picture = QPixmap() if image.isNull() else QPixmap.fromImage(image)
-            self.update()
+        self._find_picture(showing)
         if showing != self._showing:
             self._showing = showing
             self._title = title_of(showing.wallpaper) or "No wallpaper"
             self.update()
         self.name_it()
 
+    def _find_picture(self, showing: Showing) -> None:
+        path = showing.wallpaper
+        if not path or not Path(path).exists():
+            self.wanted = None
+            self._show_file(None, False)
+            return
+        # The first monitor has the options of a wallpaper that goes across all of them.
+        chosen = options.load(path, showing.options_of or self.monitor)
+        screen = showing.across or monitors.layout().pixels(self.monitor)
+        project = resolve(path)
+        display = placed.as_shown(
+            {**project.display, **chosen.display}, placed.fills_the_screen(project.path))
+        if (display, screen) != (self._display, self._screen):
+            self._display, self._screen = display, screen
+            self.update()
+        self.wanted = real_picture.wanted(path, (screen.width(), screen.height()), chosen.properties)
+        found = real_picture.find(self.wanted, similar=True)
+        if found is not None:
+            self._size = QSize(*found.size)
+            self._show_file(found.file, True)
+        else:
+            self._show_file(thumbnail_gen.preview_of(path), False)
+
+    def _show_file(self, file: Path | None, is_real: bool) -> None:
+        if (file, is_real) != self._file:
+            self._file = file, is_real
+            self._shown.set(placed.read(file), is_real)
+            self.update()
+
+    def _note(self) -> str:
+        return "" if self._shown.is_null() or self._shown.is_real else placed.CREATORS
+
     def name_it(self) -> None:
         """For the tooltip and screen readers."""
-        text = f"{monitors.called(self.monitor)}: {', '.join(filter(None, (self._title, self.below())))}"
+        text = f"{monitors.called(self.monitor)}: {', '.join(filter(None, (self._title, self.below(), self._note())))}"
         self.setAccessibleName(text)
         self.setToolTip(text)
 
@@ -84,10 +120,6 @@ class _Tile(QAbstractButton):
         playlist = f"Playlist: {showing.playlist}" if showing.playlist else ""
         return " · ".join(filter(None, (playlist, showing.state)))
 
-    def resizeEvent(self, event) -> None:  # noqa: ANN001, N802
-        self._fitted = QPixmap()
-        super().resizeEvent(event)
-
     def paintEvent(self, _event) -> None:  # noqa: ANN001, N802
         painter = QPainter(self)
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)
@@ -95,7 +127,7 @@ class _Tile(QAbstractButton):
         shape = QPainterPath()
         shape.addRoundedRect(area, 5, 5)
         painter.setClipPath(shape)
-        on_picture = not self._picture.isNull()
+        on_picture = not self._shown.is_null()
         if on_picture:
             self._draw_picture(painter)
         else:
@@ -109,17 +141,18 @@ class _Tile(QAbstractButton):
         painter.drawRoundedRect(area, 5, 5)
 
     def _draw_picture(self, painter: QPainter) -> None:
-        if self._fitted.isNull():
-            self._fitted = look.fitted(
-                self._picture, self.width(), self.height(), Qt.AspectRatioMode.KeepAspectRatioByExpanding)
-        ratio = self._fitted.devicePixelRatio()
-        shown = QRectF(0, 0, self.width() * ratio, self.height() * ratio)
-        shown.moveCenter(QRectF(self._fitted.rect()).center())
-        painter.drawPixmap(QRectF(self.rect()), self._fitted, shown)
+        area = QRectF(self.rect())
+        painter.fillRect(area, QColor(self._display.get("border") or "#000000"))
+        if self._shown.is_real:
+            if self._showing and self._showing.across:
+                area = self.whole
+            area = placed.target(area, self._screen, self._size, self._display)
+        self._shown.draw(painter, area, self._display)
         if self._showing and self._showing.state:
             painter.fillRect(self.rect(), QColor(0, 0, 0, 110))  # not moving
+        # Only behind the text
         shade = QLinearGradient(0, 0, 0, self.height())
-        for at, dark in ((0, 170), (0.35, 40), (0.5, 40), (1, 200)):
+        for at, dark in ((0, 170), (0.3, 0), (0.55, 0), (1, 190)):
             shade.setColorAt(at, QColor(0, 0, 0, dark))
         painter.fillRect(self.rect(), shade)
 
@@ -143,6 +176,8 @@ class _Tile(QAbstractButton):
         beside = QFontMetrics(name).horizontalAdvance(self.monitor) + 7
         if beside < room.width():
             _line(room.top() + heights[0] - heights[2], small, muted, monitors.layout().place(self.monitor), beside)
+        if self._note() and self.height() > sum(heights) + 2 * heights[2] + 16:
+            _line(room.top() + heights[0] + 2, small, muted, self._note())
         # What fits below; the rest is in the tooltip.
         lines = [(small, muted, self.below()), (title, plain, self._title)]
         bottom = room.bottom() + 1
@@ -187,6 +222,10 @@ class MonitorMap(QWidget):
             if tile.chosen != (monitor == chosen):
                 tile.chosen = monitor == chosen
                 tile.update()
+
+    def wanted(self) -> list[Wanted]:
+        """The pictures it would like to show."""
+        return [tile.wanted for tile in self.tiles.values() if tile.wanted is not None]
 
     def _rects(self) -> dict[str, QRect]:
         """Where the monitors are. One Qt doesn't know is put on the right."""
@@ -234,6 +273,9 @@ class MonitorMap(QWidget):
             x, y = left + (rect.x() - whole.x()) * scale, (rect.y() - whole.y()) * scale
             self.tiles[name].setGeometry(
                 QRectF(x, y, rect.width() * scale, rect.height() * scale).toRect().adjusted(half, half, -half, -half))
+            corner = self.tiles[name].pos()
+            self.tiles[name].whole = QRectF(
+                left - corner.x(), -corner.y(), whole.width() * scale, whole.height() * scale)
             self.tiles[name].name_it()
             self.tiles[name].update()
         for before, after in zip(order, order[1:], strict=False):

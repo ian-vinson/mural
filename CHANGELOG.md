@@ -88,6 +88,7 @@ All notable changes to Mural are documented here.
 - CI: tests, ruff and a package build.
 
 ### Changed
+- The details panel and the Now Showing map show the wallpaper itself, sharp and in its own shape. Until that picture is ready, the creator's preview is shown whole and marked as such
 - The search also finds tags, creators, Workshop numbers and links to the Workshop. The details show the Workshop number,
   which used to be shown as the author. Playlists show names instead of numbers.
 - The Platform tab is now called Community and says that it isn't open yet. Mural contacts no server for it. The tabs
@@ -101,6 +102,7 @@ All notable changes to Mural are documented here.
 - Double-clicking a wallpaper uses the monitor chosen in the panel instead of always the first one.
 
 ### Fixed
+- The position preview shows scenes with the size "Automatic" as the monitor does: filling the screen, without bars
 - "Preview" shows a wallpaper with the position, zoom and colours chosen for it.
 - Tags and descriptions of a wallpaper were read as HTML in its details.
 - A playlist showed a wallpaper twice when it was added again, until it was opened anew.

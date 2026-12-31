@@ -13,6 +13,7 @@ import shutil
 import time
 
 import pytest
+from PIL import Image
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
@@ -33,7 +34,7 @@ from mural.gui.mainwindow import MainWindow, _PreviewPanel  # noqa: E402
 from mural.gui.monitor_map import MonitorMap, Showing  # noqa: E402
 from mural.gui.platform_tab import PlatformTab  # noqa: E402
 from mural.gui.wallpaper_card import WallpaperInfo  # noqa: E402
-from mural.utils import thumbnail_gen  # noqa: E402
+from mural.utils import real_picture, thumbnail_gen  # noqa: E402
 
 APP = QApplication.instance() or QApplication([])
 STACKED = {"DP-3": QRect(0, 0, 3440, 1440), "HDMI-A-1": QRect(760, 1440, 1920, 1080)}
@@ -63,6 +64,9 @@ def _wallpaper(tmp_path, name, colour):
     picture.fill(colour)
     picture.save(str(folder / "preview.png"))
     (folder / "project.json").write_text(json.dumps({"title": name, "type": "video", "preview": "preview.png"}))
+    with Image.open(folder / "preview.png") as image:
+        real_picture._save(
+            thumbnail_gen.Whole(image.convert("RGB"), image.size), real_picture.wanted(str(folder), (1920, 1080)))
     return str(folder)
 
 

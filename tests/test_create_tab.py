@@ -200,7 +200,7 @@ def test_only_what_makes_sense_is_offered(tab, picture, tmp_path, monkeypatch):
     video.write_bytes(b"\0\0\0\x20ftypisom" + b"\0" * 100)
     monkeypatch.setattr(creation_editor.discovery, "find_lwe_binary", lambda: Path("/engine"))
     monkeypatch.setattr(thumbnail_gen, "can_hide", lambda _e: True)
-    monkeypatch.setattr(thumbnail_gen, "video_picture", lambda *_a: Image.new("RGB", (90, 160), "navy"))
+    monkeypatch.setattr(thumbnail_gen, "whole_picture", lambda *_a, **_k: thumbnail_gen.Whole(Image.new("RGB", (90, 160), "navy"), (90, 160)))
     editor = start(tab, video)
     assert not rows["volume"].isHidden() and not rows["speed"].isHidden() and rows["audio-response"].isHidden()
     assert (editor.preview._picture.width(), editor.preview._picture.height()) == (90, 160)

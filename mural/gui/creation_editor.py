@@ -133,12 +133,14 @@ def load_media(file: Path, kind: str, stop: creations.Stop) -> tuple[Image, tupl
             raise CreationError(ENGINE_MISSING)
         if not thumbnail_gen.can_hide(str(engine)):
             raise CreationError(OLD_ENGINE)
-        image = thumbnail_gen.video_picture(str(engine), file, stop)
+        # Unlike a scene, a video has everything in its first picture.
+        found = thumbnail_gen.whole_picture(str(engine), str(file), stop, enough=1)
         if stop():
             raise creations.Stopped
-        if image is None:
+        if found is None:
             raise CreationError(f"The engine can't show {file.name}. It may be damaged, or in an unusual format.")
-        return image, image.size
+        found.image.thumbnail((_PREVIEW_SIDE, _PREVIEW_SIDE))
+        return found.image, found.size
     try:
         image = thumbnail_gen.clearest(file)
     except OSError as exc:
@@ -414,7 +416,11 @@ class Editor(QWidget):
     def _on_loaded(self, loaded: tuple[Image, tuple[int, int]]) -> None:
         self._image, size = loaded
         self._size = QSize(*size)
-        self._recolour()
+        small = self._image.convert("RGB")
+        data = small.tobytes()
+        # It gets its colours where it's drawn.
+        self.preview.show_image(
+            QImage(data, small.width, small.height, 3 * small.width, QImage.Format.Format_RGB888).copy())
         self._show_sizes()
         self.look.set_engine(self._engine)
         self.preview.setFocus()
@@ -445,16 +451,7 @@ class Editor(QWidget):
     def _show_sizes(self) -> None:
         self.preview.set_sizes(self._size, self._screen())
 
-    def _recolour(self) -> None:
-        if self._image is None:
-            return
-        shown = colours.changed(self._image, self.look.display())
-        data = shown.tobytes()
-        self.preview.show_image(
-            QImage(data, shown.width, shown.height, 3 * shown.width, QImage.Format.Format_RGB888).copy())
-
     def _on_look(self) -> None:
-        self._recolour()
         if self._play:
             self._play.show(self._display())
         self._show_state()

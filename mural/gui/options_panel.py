@@ -17,7 +17,7 @@ from pathlib import Path
 from typing import Any, ClassVar
 
 from PySide6.QtCore import QEvent, QObject, QPointF, QRectF, QSignalBlocker, QSize, Qt, QTimer, Signal
-from PySide6.QtGui import QColor, QImage, QImageReader, QPainter, QPen, QPixmap
+from PySide6.QtGui import QColor, QImage, QPainter, QPen, QPixmap
 from PySide6.QtWidgets import (
     QCheckBox,
     QColorDialog,
@@ -39,7 +39,7 @@ from PySide6.QtWidgets import (
 
 from mural.core import options
 from mural.core.options import WallpaperOptions
-from mural.gui import look
+from mural.gui import look, placed
 from mural.gui.presets import PresetsButton
 from mural.gui.shortcut_button import ShortcutButton
 from mural.utils import saved
@@ -259,8 +259,8 @@ class PositionPreview(QWidget):
 
     def __init__(self) -> None:
         super().__init__()
-        self._pixmap = QPixmap()
-        self._text = "No preview"
+        self._shown = placed.Shown()
+        self._text, self._note = "No preview", ""
         self._screen = QSize(1920, 1080)
         self._picture = QSize(1920, 1080)
         self._display = dict(DEFAULTS)
@@ -272,23 +272,22 @@ class PositionPreview(QWidget):
         self.setAccessibleName("Position of the wallpaper on its monitor")
 
     def show_text(self, text: str) -> None:
-        self._pixmap, self._text = QPixmap(), text
+        self._show(QImage(), False, "")
+        self._text = text
         self.set_editable(False)
 
-    def show_picture(self, path: str | None) -> None:
-        self._text = "No preview"
-        self._pixmap = QPixmap()
-        if path:
-            # The extension often doesn't match the format, so look at the content.
-            reader = QImageReader(path)
-            reader.setDecideFormatFromContent(True)
-            image = reader.read()
-            if not image.isNull():
-                self._pixmap = QPixmap.fromImage(image)
-        self.update()
+    def show_preview(self, path: str | Path | None, note: str = placed.CREATORS) -> None:
+        """Show what the wallpaper's creator made, all of it, until there is something better."""
+        self._show(placed.read(path), False, note)
 
     def show_image(self, image: QImage) -> None:
-        self._pixmap = QPixmap.fromImage(image)
+        """Show the wallpaper itself, in its own shape and with its own colours."""
+        self._show(image, True, "")
+
+    def _show(self, image: QImage, is_real: bool, note: str) -> None:
+        self._shown.set(image, is_real)
+        self._text, self._note = "No preview", "" if image.isNull() else note
+        self.setAccessibleDescription(self._note)
         self.update()
 
     def set_sizes(self, picture: QSize, screen: QSize) -> None:
@@ -345,41 +344,32 @@ class PositionPreview(QWidget):
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)
         painter.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform)
         painter.fillRect(self.rect(), look.mixed(0.08))
-        if self._pixmap.isNull():
+        if self._shown.is_null():
             painter.setPen(look.colour("muted"))
             painter.drawText(self.rect(), Qt.AlignmentFlag.AlignCenter, self._text)
             if not self._editable:
                 return
         screen, target = self._screen_rect(), self.picture_rect()
-        # What reaches beyond the screen is shown faintly.
-        painter.setOpacity(0.22)
-        self._draw(painter, target)
-        painter.setOpacity(1)
+        if self._shown.is_real:
+            # What reaches beyond the screen is shown faintly.
+            painter.setOpacity(0.22)
+            self._shown.draw(painter, target, self._display)
+            painter.setOpacity(1)
         painter.save()
         painter.setClipRect(screen)
         painter.fillRect(screen, QColor(self._display.get("border") or "#000000"))
-        self._draw(painter, target)
+        self._shown.draw(painter, target if self._shown.is_real else screen, self._display)
         painter.restore()
+        if not self._shown.is_real and self._editable:
+            # Where the wallpaper will be. A creator's preview can't show that.
+            painter.setPen(QPen(look.mixed(0.6), 1, Qt.PenStyle.DashLine))
+            painter.drawRect(target)
         painter.setPen(
             QPen(self.palette().highlight(), 3) if self.hasFocus() else QPen(look.mixed(0.5), 2)
         )
         painter.drawRect(screen)
-
-    def _draw(self, painter: QPainter, target: QRectF) -> None:
-        if self._pixmap.isNull():
-            return
-        # Previews are often square. The middle of one has the wallpaper's shape.
-        size = QSize(self._picture).scaled(self._pixmap.size(), Qt.AspectRatioMode.KeepAspectRatio)
-        source = QRectF(
-            (self._pixmap.width() - size.width()) / 2, (self._pixmap.height() - size.height()) / 2,
-            size.width(), size.height(),
-        )
-        painter.save()
-        painter.translate(target.center())
-        painter.scale(-1 if self._display.get("flip-x") else 1, -1 if self._display.get("flip-y") else 1)
-        painter.translate(-target.center())
-        painter.drawPixmap(target, self._pixmap, source)
-        painter.restore()
+        if self._note:
+            placed.draw_note(painter, screen, self._note)
 
     def _move(self, dx: float, dy: float) -> None:
         """Move the wallpaper by pixels of its screen."""
@@ -481,6 +471,7 @@ class OptionsPanel(QWidget):
         self._preview = preview
         self._wallpaper = self._monitor = ""
         self._project = Project("")
+        self._fills = False  # what "Automatic" means for this wallpaper
         self._properties: list[WallpaperProperty] = []
         self._chosen = WallpaperOptions()
         self._display_rows: dict[str, QWidget] = {}
@@ -701,7 +692,7 @@ class OptionsPanel(QWidget):
 
     def _after_display_change(self) -> None:
         display = self.display()
-        self._preview.set_display(display)
+        self._preview.set_display(placed.as_shown(display, self._fills))
         for (x, y), button in self.alignment.items():
             button.setChecked((display["x"], display["y"]) == (x, y))
         self.display_reset.setEnabled(bool(self._chosen.display))
@@ -885,6 +876,7 @@ class OptionsPanel(QWidget):
         self.flush()
         self._wallpaper, self._monitor = wallpaper, monitor
         self._project = resolve(wallpaper)
+        self._fills = placed.fills_the_screen(self._project.path)
         self._properties = parse_properties(wallpaper)
         self._chosen = options.load(wallpaper, monitor)
         self.presets.set_wallpaper(wallpaper)

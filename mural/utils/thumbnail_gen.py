@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import contextlib
 import hashlib
+import json
 import logging
 import os
 import shutil
@@ -28,7 +29,7 @@ import time
 from collections.abc import Callable, Iterable
 from functools import lru_cache
 from pathlib import Path
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, NamedTuple
 
 from mural.utils import creation
 from mural.utils.properties import read_project, resolve
@@ -48,6 +49,9 @@ _PREVIEW_NAMES = (
 # Large enough for the details beside the library, also on a dense screen.
 _LONGEST_SIDE = 640
 _ENGINE_SIZE = (1280, 720)
+_LARGEST_WINDOW = 3840
+# Nobody makes a wallpaper of this size, so one that has it took it from the window.
+_UNUSUAL_SIZE = (1278, 718)
 # How many pictures of an animation are compared.
 _SAMPLES = 24
 # From 0 to 255: a picture whose brightest parts are darker than this looks black.
@@ -79,12 +83,17 @@ def preview_of(wallpaper: str | Path) -> Path | None:
     return next((file for file in beside if file.is_file()), None)
 
 
-def _name_of(wallpaper: str | Path) -> str:
+def name_of(wallpaper: str | Path) -> str:
     return hashlib.sha1(os.path.realpath(wallpaper).encode()).hexdigest()
 
 
 def thumbnail_cache_path(wallpaper: str | Path) -> Path:
     """Where the picture of *wallpaper*, the way its files are now, belongs."""
+    return _CACHE_DIR / f"{name_of(wallpaper)}-{state_of(wallpaper)}.jpg"
+
+
+def state_of(wallpaper: str | Path) -> str:
+    """Another text whenever the files of *wallpaper* have changed."""
     path = Path(wallpaper)
     files = [path]
     if path.is_dir():
@@ -98,7 +107,7 @@ def thumbnail_cache_path(wallpaper: str | Path) -> Path:
         with contextlib.suppress(OSError):
             stat = file.stat()
             state.append(f"{file.name} {stat.st_size} {stat.st_mtime_ns}")
-    return _CACHE_DIR / f"{_name_of(path)}-{hashlib.sha1('|'.join(state).encode()).hexdigest()[:12]}.jpg"
+    return hashlib.sha1("|".join(state).encode()).hexdigest()[:12]
 
 
 def cached(wallpaper: str | Path) -> Path | None:
@@ -114,7 +123,7 @@ def picture_of(wallpaper: str | Path) -> Path | None:
 
 def forget_old(wallpapers: Iterable[str | Path]) -> None:
     """Delete pictures of wallpapers that have been gone for a month."""
-    known = {_name_of(path) for path in wallpapers}
+    known = {name_of(path) for path in wallpapers}
     if not known or not _CACHE_DIR.is_dir():
         return
     for file in _CACHE_DIR.glob("*.jpg"):
@@ -200,7 +209,7 @@ def _save(image: Picture, wallpaper: str | Path) -> Path:
     try:
         with os.fdopen(handle, "wb") as file:
             image.save(file, "JPEG", quality=90)
-        for old in target.parent.glob(f"{_name_of(wallpaper)}-*.jpg"):
+        for old in target.parent.glob(f"{name_of(wallpaper)}-*.jpg"):
             if old != target:
                 old.unlink(missing_ok=True)
         os.replace(name, target)
@@ -247,38 +256,74 @@ def make_with_engine(engine: str, wallpaper: str, stop: Callable[[], bool] = lam
     return _save(picture, wallpaper)
 
 
-def video_picture(engine: str, video: Path, stop: Callable[[], bool] = lambda: False) -> Picture | None:
-    """A clear picture of *video* in its own shape. ``None`` if the engine can't show it."""
+class Whole(NamedTuple):
+    """All of a wallpaper.
+
+    Attributes:
+        size: How large it really is.
+        is_own: Whether that is its own size. Pages and some scenes are as large as their monitor.
+    """
+
+    image: Picture
+    size: tuple[int, int]
+    is_own: bool = True
+
+
+def whole_picture(
+    engine: str, wallpaper: str, stop: Callable[[], bool] = lambda: False, *,
+    screen: tuple[int, int] = _ENGINE_SIZE, has_size: bool = True, properties: dict[str, str] | None = None,
+    enough: int = 2,
+) -> Whole | None:
+    """All of *wallpaper* in its own shape. ``None`` if the engine can't show it.
+
+    Args:
+        screen: The size of its monitor, for a wallpaper that has none of its own.
+        has_size: ``False`` if it's known that it has none.
+        properties: The author's options, instead of their defaults.
+    """
     from PIL import Image
 
+    size = _own_size(engine, wallpaper, properties, stop) if has_size else screen
+    if size is None or stop():
+        return None
+    is_own = has_size and size != _UNUSUAL_SIZE
+    size = size if is_own else screen
+    # As large as it is: the engine leaves out pixels to make a picture smaller.
+    factor = min(1.0, _LARGEST_WINDOW / max(size))
+    window = max(1, round(size[0] * factor)), max(1, round(size[1] * factor))
+    with tempfile.TemporaryDirectory(prefix="mural-picture-") as folder:
+        file = Path(folder) / "picture.bmp"
+        if not take_picture(
+            engine, wallpaper, str(file), size=window, stop=stop, properties=properties, enough=enough,
+            display={"scaling": "stretch"},  # else it cuts off what doesn't fit, or repeats the edge beside it
+        ):
+            return None
+        with Image.open(file) as image:
+            return Whole(image.convert("RGB"), size, is_own)
+
+
+def _own_size(
+    engine: str, wallpaper: str, properties: dict[str, str] | None, stop: Callable[[], bool]
+) -> tuple[int, int] | None:
+    """How large the wallpaper's own picture is, or the window if it has the size of that."""
     from mural.backend.control import EngineControl
 
     size: tuple[int, int] | None = None
-    with tempfile.TemporaryDirectory(prefix="mural-picture-") as folder:
+    with tempfile.TemporaryDirectory(prefix="mural-size-") as folder:
         control = EngineControl(Path(folder) / "engine.sock")
 
         def _ask() -> bool:
             nonlocal size
-            if size is None and control.path.exists():
+            if control.path.exists():
                 with contextlib.suppress(OSError, ValueError, KeyError, AttributeError, TypeError):
-                    answer = control.request("status", timeout=0.5)
-                    known = next(iter(answer.get("sizes", {}).values()), None)
+                    known = next(iter(control.request("status", timeout=0.5)["sizes"].values()), None)
                     if known and known["width"] > 0 and known["height"] > 0:
                         size = known["width"], known["height"]
-            return stop()
+            return size is not None or stop()
 
-        file = Path(folder) / "picture.png"
-        # Unlike a scene, a video has everything in its first picture.
-        if not take_picture(engine, str(video), str(file), size=_ENGINE_SIZE, stop=_ask, control=control.path, enough=1):
-            return None
-        with Image.open(file) as image:
-            picture = image.convert("RGB")
-    if size is None:
-        return picture
-    # The engine draws all of it, stretched to its window.
-    across, down = size
-    factor = max(_ENGINE_SIZE) / max(size)
-    return picture.resize((max(1, round(across * factor)), max(1, round(down * factor))), Image.Resampling.LANCZOS)
+        take_picture(engine, wallpaper, str(Path(folder) / "unused.bmp"), size=_UNUSUAL_SIZE, stop=_ask,
+                     properties=properties, control=control.path, patience=5)
+    return size
 
 
 # --- the engine -----------------------------------------------------------------
@@ -327,6 +372,8 @@ def take_picture(
     *,
     control: Path | None = None,
     enough: int = 2,
+    properties: dict[str, str] | None = None,
+    display: dict[str, Any] | None = None,
 ) -> bool:
     """Let the engine save a picture of a wallpaper. Returns True on success.
 
@@ -339,6 +386,8 @@ def take_picture(
         timeout: Seconds until the first picture.
         stop: Asked all the time; ``True`` ends it at once, without a picture.
         enough: Of how many pictures one is chosen, if they aren't dark.
+        properties: The author's options, on top of those of a preset.
+        display: How to show it, see the engine's docs/CONTROL_SOCKET.md.
         control: Where the engine should listen for questions meanwhile.
     """
     from mural.backend.discovery import find_assets_path
@@ -358,7 +407,9 @@ def take_picture(
         command += ["--control-socket", str(control)]
     width, height = size or _ENGINE_SIZE
     command += ["--window", f"0x0x{width}x{height}"]
-    for key, value in project.properties.items():
+    if display:
+        command += ["--display", json.dumps(display)]
+    for key, value in {**project.properties, **(properties or {})}.items():
         command += ["--set-property", f"{key}={value}"]
     command += ["--screenshot", str(output), "--screenshot-delay", "5", "--bg", project.path]
     # It shouldn't be noticed, and has to end with Mural.

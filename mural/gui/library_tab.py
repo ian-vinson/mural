@@ -77,7 +77,7 @@ from mural.gui.selection_bar import SelectionBar
 from mural.gui.thumbnails import Thumbnails
 from mural.gui.wallpaper_card import CardKeys, WallpaperCard, WallpaperInfo, card_height
 from mural.gui.workers import Worker
-from mural.utils import creation, thumbnail_gen, workshop
+from mural.utils import creation, real_picture, thumbnail_gen, workshop
 from mural.utils.properties import resolve
 from mural.utils.workshop import wallpaper_key
 
@@ -1029,6 +1029,7 @@ class LibraryTab(QWidget):
     def _start_thumbnail_generation(self) -> None:
         """Make a clear picture of every wallpaper that has none yet."""
         thumbnail_gen.forget_old(info.path for info in self._all_infos)
+        real_picture.forget_others(info.path for info in self._all_infos)
         self.thumbnails.make_missing(info.path for info in self._all_infos)
 
     def make_missing_thumbnails(self) -> int:

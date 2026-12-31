@@ -49,6 +49,7 @@ from __future__ import annotations
 import json
 import logging
 import subprocess
+from dataclasses import replace
 from html import escape
 from pathlib import Path
 from collections.abc import Callable
@@ -83,7 +84,7 @@ from mural.backend import discovery, steam
 from mural.core import history, options, pausing, wallpapers
 from mural.core.library import extra_folders
 from mural.core.monitor_manager import normalize_monitor_name
-from mural.gui import look, monitors, notices
+from mural.gui import look, monitors, notices, placed
 from mural.gui.fade_overlay import FadeOverlay
 from mural.gui import community_tab
 from mural.gui.community_tab import CommunityTab
@@ -100,15 +101,17 @@ from mural.gui.preview_run import PreviewRun
 from mural.gui.platform_tab import PlatformTab
 from mural.gui.playlist_tab import PlaylistTab
 from mural.gui.settings_tab import SettingsTab
+from mural.gui.thumbnails import Thumbnails
 from mural.gui.wallpaper_card import WallpaperInfo
 from mural.gui.welcome import Checks, WelcomeGuide, is_new_user
 from mural.gui.window_size import WindowSize
 from mural.gui.workers import Worker
-from mural.utils import creation
+from mural.utils import creation, real_picture, thumbnail_gen
 from mural.utils.properties import resolve
 from mural.utils.workshop import wallpaper_key, workshop_id
 
 _MAP_MS = 2000
+_PICTURE_MS = 1200
 _PREVIEW_MIN_W = 320
 _PREVIEW_MAX_W = 620
 _WIN_MIN_W     = 1100
@@ -196,6 +199,15 @@ class _PreviewPanel(QWidget):
         self._map_timer = QTimer(self)
         self._map_timer.setInterval(_MAP_MS)
         self._map_timer.timeout.connect(self.refresh_map)
+        # Makes the pictures. Without it, the ones that are there are shown.
+        self.pictures: Thumbnails | None = None
+        self._picture_shown: tuple[Path | None, bool] | None = None
+        self._real_sizes: dict[str, QSize] = {}
+        # Another option can change the picture. Wait until it's chosen.
+        self._picture_timer = QTimer(self)
+        self._picture_timer.setSingleShot(True)
+        self._picture_timer.setInterval(_PICTURE_MS)
+        self._picture_timer.timeout.connect(self._show_picture)
         self.show_map()
 
         self._np_timer = QTimer(self)
@@ -411,8 +423,6 @@ class _PreviewPanel(QWidget):
         self._show_page(1)
         self.stop_preview()
 
-        self._position.show_picture(info.thumbnail_path)
-
         # Metadata labels
         self._name_label.setText(info.name or "Untitled")
         _set_meta(self._type_label, "Type:", info.type.capitalize())
@@ -455,7 +465,7 @@ class _PreviewPanel(QWidget):
     def show_new_picture(self, info: WallpaperInfo) -> None:
         """Show the new picture of a wallpaper if it's the current one."""
         if info is self._current_info:
-            self._position.show_picture(info.thumbnail_path)
+            self._show_picture()
             self._start_palette_extraction(info.thumbnail_path)
 
     def forget(self, path: str) -> None:
@@ -606,6 +616,7 @@ class _PreviewPanel(QWidget):
 
     def _show_page(self, page: int) -> None:
         """0 is the map, 1 the details of a wallpaper. What is playing is on both."""
+        self._want_pictures("map" if page else "details", [])
         layout = self._details_layout if page else self._map_layout
         if layout.indexOf(self._np_widget) < 0:
             layout.insertWidget(layout.count() - 1, self._np_widget)
@@ -635,11 +646,14 @@ class _PreviewPanel(QWidget):
     def showEvent(self, event) -> None:  # type: ignore[override]  # noqa: N802
         super().showEvent(event)
         self._watch_map()
+        self._show_picture()
         self.refresh_map()
 
     def hideEvent(self, event) -> None:  # type: ignore[override]  # noqa: N802
         super().hideEvent(event)
         self._watch_map()
+        self._want_pictures("map", [])
+        self._want_pictures("details", [])
 
     def refresh_map(self) -> None:
         """Ask what is on each monitor, if the map is what can be seen."""
@@ -656,7 +670,14 @@ class _PreviewPanel(QWidget):
             self._map.tell({monitor: Showing() for monitor in monitors.layout().monitors})
             self._map_note.setText("Mural's helper isn't running, so nobody knows what is on the monitors.")
             return
+        if self._is_across():
+            whole = monitors.layout().together().size()
+            showing = {
+                monitor: replace(now, across=whole, options_of=self._options_of(monitor))
+                for monitor, now in showing.items()
+            }
         self._map.tell(showing, self.selected_monitor())
+        self._want_pictures("map", self._map.wanted() if self.isVisible() else [])
         if set(showing) != set(self._monitor_combo.monitors()):
             self._refresh_monitor_list()
         here = self.selected_monitor()
@@ -787,12 +808,74 @@ class _PreviewPanel(QWidget):
             return
         available = info.source != "platform" or Path(info.path).exists()
         self._options.setVisible(available)
+        self._picture_shown = None
         if not available:
+            self._show_picture()
             self._position.set_editable(False)
             return
         self._options.show_wallpaper(info.path, info.type.lower(), self.selected_monitor())
         self._options.set_engine(self._engine)
         self.refresh_size()
+        self._show_picture()
+
+    def _show_picture(self) -> None:
+        """Show the wallpaper as it really looks, and until that's possible its creator's preview."""
+        self._picture_timer.stop()
+        info, monitor = self._current_info, self.selected_monitor()
+        if info is None or self._pages.currentIndex() == 0:
+            self._want_pictures("details", [])
+            return
+        if not Path(info.path).exists():  # in the Workshop
+            self._show_file(info.thumbnail_path, False)
+            self._want_pictures("details", [])
+            return
+        screen = self._screen_size(monitor)
+        wanted = real_picture.wanted(
+            info.path, (screen.width(), screen.height()), options.load(info.path, self._options_of(monitor)).properties)
+        found = real_picture.find(wanted, similar=True)
+        if found is not None:
+            self._real_sizes[info.path] = QSize(*found.size)
+            self._show_file(found.file, True)
+            self.refresh_size()
+        else:
+            self._real_sizes.pop(info.path, None)
+            self._show_file(thumbnail_gen.preview_of(info.path), False)
+        self._want_pictures("details", [wanted] if self.isVisible() else [])
+
+    def _show_file(self, file: str | Path | None, is_real: bool) -> None:
+        file = Path(file) if file else None
+        if self._picture_shown == (file, is_real):
+            return
+        self._picture_shown = file, is_real
+        if is_real:
+            self._position.show_image(placed.read(file))
+        else:
+            self._position.show_preview(file)
+
+    def _want_pictures(self, who: str, wanted: list[real_picture.Wanted]) -> None:
+        if self.pictures is not None:
+            self.pictures.want_real(who, wanted)
+
+    def on_picture_made(self, _what: object) -> None:
+        """A picture somebody waited for is there."""
+        self._show_picture()
+        self.refresh_map()
+
+    @staticmethod
+    def _is_across() -> bool:
+        """Whether one wallpaper goes across all monitors."""
+        from mural.gui.settings_tab import _load_settings
+
+        return len(monitors.layout().monitors) > 1 and bool(_load_settings().get("screen_span", False))
+
+    def _options_of(self, monitor: str) -> str:
+        """The monitor whose options count: a wallpaper across all has those of the first."""
+        first = QApplication.primaryScreen()
+        return normalize_monitor_name(first.name()) if first and self._is_across() else monitor
+
+    def _screen_size(self, monitor: str) -> QSize:
+        """What a wallpaper on *monitor* has to fill."""
+        return monitors.layout().together().size() if self._is_across() else monitors.layout().pixels(monitor)
 
     def refresh_size(self) -> None:
         """Ask how large the wallpaper and its monitor are."""
@@ -807,18 +890,16 @@ class _PreviewPanel(QWidget):
                         self._picture_sizes[info.path] = QSize(*size)
             except Exception:
                 logger.debug("Could not ask for the wallpaper's size", exc_info=True)
-        screen = next(
-            (s.geometry().size() * s.devicePixelRatio()
-             for s in QApplication.screens() if normalize_monitor_name(s.name()) == monitor),
-            QSize(1920, 1080),
-        )
         self._position.set_sizes(
-            self._picture_sizes.get(info.path) or _size(info.resolution) or QSize(1920, 1080), screen
+            self._real_sizes.get(info.path) or self._picture_sizes.get(info.path) or _size(info.resolution)
+            or QSize(1920, 1080),
+            self._screen_size(monitor),
         )
 
     def _on_options_changed(self, monitor: str, path: str) -> None:
         """Options were saved. Show them if the wallpaper is on that monitor."""
         self.options_changed.emit(path)
+        self._picture_timer.start()
         if not self._core or not monitor:
             return
         try:
@@ -1371,6 +1452,8 @@ class MainWindow(QMainWindow):
         self._preview.previous_wanted.connect(self._previous_wallpaper)
         self._preview.left_details.connect(self._library_tab.select_nothing)
         self._library_tab.is_fullscreen = self._something_is_fullscreen
+        self._preview.pictures = self._library_tab.thumbnails
+        self._library_tab.thumbnails.real_made.connect(self._preview.on_picture_made)
         self._library_tab.thumbnails.progress.connect(self._settings_tab.show_thumbnail_progress)
         self._settings_tab.thumbnails_requested.connect(self._make_missing_thumbnails)
         self._library_tab.ratings_changed.connect(self._playlist_tab.show_ratings)

@@ -103,6 +103,21 @@ class Layout(QObject):
             self.monitors, self._places = now, places(now)
             self.changed.emit()
 
+    def together(self) -> QRect:
+        """All monitors as one."""
+        whole = QRect()
+        for rect in self.monitors.values():
+            whole = whole.united(rect)
+        return whole if not whole.isEmpty() else QRect(0, 0, 1920, 1080)
+
+    def pixels(self, monitor: str) -> QSize:
+        """How many pixels *monitor* has."""
+        for screen in QGuiApplication.screens():
+            if normalize_monitor_name(screen.name()) == monitor:
+                return screen.geometry().size() * screen.devicePixelRatio()
+        rect = self.monitors.get(monitor)
+        return rect.size() if rect else QSize(1920, 1080)
+
     def place(self, monitor: str) -> str:
         """Where *monitor* is, or an empty text."""
         return self._places.get(monitor, "")
