@@ -212,6 +212,8 @@ class PretendHyprland:
                     client.sendall(self._answers(text).encode())
 
     def close(self):
+        # Closing alone doesn't wake a thread that waits in accept(): it would answer once more.
+        self._server.shutdown(socket.SHUT_RDWR)
         self._server.close()
 
 
