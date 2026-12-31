@@ -1457,6 +1457,9 @@ class MainWindow(QMainWindow):
         self._library_tab.thumbnails.progress.connect(self._settings_tab.show_thumbnail_progress)
         self._settings_tab.thumbnails_requested.connect(self._make_missing_thumbnails)
         self._library_tab.ratings_changed.connect(self._playlist_tab.show_ratings)
+        self._playlist_tab.installed = self._library_tab.paths
+        self._library_tab.library_changed.connect(self._playlist_tab.on_library_changed)
+        self._library_tab.ratings_changed.connect(self._playlist_tab.on_library_changed)
         self._library_tab.wallpaper_apply_requested.connect(self._on_quick_apply)
         self._library_tab.surprise_requested.connect(self._surprise)
         if self._platform_tab:

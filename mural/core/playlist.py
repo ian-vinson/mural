@@ -17,11 +17,12 @@ import json
 import logging
 import random
 import uuid
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field
 from pathlib import Path
 
 from mural.backend import transitions
+from mural.utils.workshop import wallpaper_key
 
 logger = logging.getLogger(__name__)
 
@@ -32,6 +33,41 @@ Hidden = Callable[[str], bool]
 
 def _nothing(_path: str) -> bool:
     return False
+
+
+@dataclass
+class Smart:
+    """What a smart playlist looks for, see :mod:`mural.core.smart`.
+
+    Attributes:
+        typed: What the user typed, for example "Car".
+        joins: Whether new wallpapers that match join by themselves.
+        added: Wallpapers the user put in although they don't match.
+        removed: Wallpapers the user doesn't want in it.
+    """
+
+    typed: str
+    joins: bool = True
+    added: list[str] = field(default_factory=list)
+    removed: list[str] = field(default_factory=list)
+
+    def to_dict(self) -> dict:
+        return {"typed": self.typed, "joins": self.joins, "added": self.added, "removed": self.removed}
+
+    @classmethod
+    def from_dict(cls, d: object) -> "Smart | None":
+        if not isinstance(d, dict) or not isinstance(d.get("typed"), str) or not d["typed"].strip():
+            return None
+        added, removed = (
+            [path for path in d.get(key) or [] if isinstance(path, str)] for key in ("added", "removed"))
+        return cls(d["typed"], bool(d.get("joins", True)), added, removed)
+
+    def remember(self, paths: Iterable[str], wanted: bool) -> None:
+        """The user put *paths* in, or took them out."""
+        keys = {wallpaper_key(path): path for path in paths}
+        for listed in (self.added, self.removed):
+            listed[:] = [path for path in listed if wallpaper_key(path) not in keys]
+        (self.added if wanted else self.removed).extend(keys.values())
 
 
 @dataclass
@@ -49,6 +85,7 @@ class Playlist:
         current_index: Index of the last-shown wallpaper (0-based).
         transition: How the wallpapers change, empty for the one in the settings.
         transition_ms: How long that takes, if it has its own.
+        smart: What a smart playlist looks for. ``None`` for a normal one.
     """
 
     id: str
@@ -62,6 +99,7 @@ class Playlist:
     current_index: int = 0
     transition: str = transitions.AS_IN_SETTINGS
     transition_ms: int = transitions.DEFAULT_MS
+    smart: Smart | None = None
 
     # ------------------------------------------------------------------
     # Serialisation
@@ -81,6 +119,7 @@ class Playlist:
             "current_index": self.current_index,
             "transition": self.transition,
             "transition_ms": self.transition_ms,
+            **({"smart": self.smart.to_dict()} if self.smart else {}),
         }
 
     @classmethod
@@ -102,6 +141,7 @@ class Playlist:
             current_index=int(d.get("current_index", 0)),
             transition=d["transition"] if transitions.is_known(d.get("transition")) else transitions.AS_IN_SETTINGS,
             transition_ms=transitions.limited(d.get("transition_ms", transitions.DEFAULT_MS)),
+            smart=Smart.from_dict(d.get("smart")),
         )
 
     # ------------------------------------------------------------------
@@ -139,6 +179,15 @@ class Playlist:
         """The wallpaper shown last, or at first, without going on."""
         valid = [p for p in self.wallpaper_paths if Path(p).exists() and not hidden(p)]
         return valid[self.current_index % len(valid)] if valid else None
+
+    def replace(self, paths: Iterable[str]) -> None:
+        """Have these wallpapers instead. Those that stay keep their durations, and it goes on where it was."""
+        self._sync_durations()
+        durations = dict(zip(self.wallpaper_paths, self.item_durations, strict=True))
+        at = self.wallpaper_paths[self.current_index] if self.current_index < len(self.wallpaper_paths) else ""
+        self.wallpaper_paths = list(dict.fromkeys(paths))
+        self.item_durations = [durations.get(path, 0) for path in self.wallpaper_paths]
+        self.current_index = self.wallpaper_paths.index(at) if at in self.wallpaper_paths else 0
 
     def next_wallpaper(self) -> str | None:
         """Advance and return the next valid wallpaper path (ignores per-item duration)."""

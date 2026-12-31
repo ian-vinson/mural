@@ -65,7 +65,8 @@ from mural.core.history import History
 from mural.core.theming import Theming
 from mural.core.library import LibraryState, extra_folders
 from mural.core import options
-from mural.core.playlist import PlaylistStore
+from mural.core.playlist import PlaylistStore, Smart
+from mural.core.smart import Joiner
 from mural.core.monitor_manager import MonitorManager
 from mural.core.profiles import ProfileStore
 from mural.utils.gpu_monitor import get_gpu_memory
@@ -81,6 +82,8 @@ _MONITOR_RETRY_SECONDS = 5
 _AUTOMATION_SECONDS = 3
 # How often to look for wallpapers Steam wasn't asked about lately.
 _RATINGS_SECONDS = 3600
+# How often new downloads are looked for while the app is closed
+_JOIN_SECONDS = 5 * 60
 
 
 # ---------------------------------------------------------------------------
@@ -222,6 +225,21 @@ class IMuralCore:
         """Append wallpapers that aren't in the playlist yet. Returns how many, or -1 without that playlist."""
         ...
 
+    def UpdateSmartPlaylist(self, playlist_id: Str, smart: Str, wallpaper_paths: List[Str]) -> Bool:
+        """Make the playlist a smart one with these wallpapers.
+
+        *smart* is a JSON object with ``typed``, ``joins``, ``added`` and ``removed``. Empty for a normal playlist.
+        """
+        ...
+
+    def SetPlaylistJoins(self, playlist_id: Str, joins: Bool) -> Bool:
+        """Whether new wallpapers that match join a smart playlist by themselves."""
+        ...
+
+    def JoinNewWallpapers(self) -> int:
+        """Look for new wallpapers for the smart playlists now. Returns how many joined."""
+        ...
+
     def RemoveFromPlaylist(self, playlist_id: Str, index: int) -> Bool:
         """Remove the item at *index* from playlist *playlist_id*."""
         ...
@@ -348,6 +366,7 @@ class MuralCoreService(IMuralCore):
 
         # Playlist state
         self._playlists = PlaylistStore()
+        self._joiner = Joiner()
         self._playlists.load()
 
         # Profile state
@@ -473,6 +492,8 @@ class MuralCoreService(IMuralCore):
         self._subscribe_system_signals()
         GLib.timeout_add_seconds(30, self._refresh_ratings, False)
         GLib.timeout_add_seconds(_RATINGS_SECONDS, self._refresh_ratings, True)
+        GLib.timeout_add_seconds(45, self._join_new, False)
+        GLib.timeout_add_seconds(_JOIN_SECONDS, self._join_new, True)
 
     def shutdown(self) -> None:
         """Stop all timers and the lwe subprocess."""
@@ -973,10 +994,70 @@ class MuralCoreService(IMuralCore):
         if new:
             pl.wallpaper_paths += new
             pl.item_durations += [0] * len(new)  # default: use playlist interval
+            if pl.smart:
+                pl.smart.remember(new, wanted=True)
             self._playlists.save()
             logger.info("Added %d wallpapers to the playlist %s", len(new), pl.name)
         self._update_tick_timer()
         return len(new)
+
+    def UpdateSmartPlaylist(  # type: ignore[override]
+        self, playlist_id: str, smart: str, wallpaper_paths: list[str]
+    ) -> bool:
+        pl = self._playlists.get(playlist_id)
+        try:
+            wanted = Smart.from_dict(json.loads(smart)) if smart else None
+        except ValueError:
+            return False
+        if pl is None or (smart and wanted is None):
+            return False
+        hidden = ratings.current().hides
+        pl.smart = wanted
+        pl.replace(path for path in wallpaper_paths if wanted is None or not hidden(path))
+        self._playlists.save()
+        self._update_tick_timer()
+        logger.info("Playlist %s: %s, %d wallpapers", pl.name, f"smart ({wanted.typed})" if wanted else "normal",
+                    len(pl.wallpaper_paths))
+        return True
+
+    def SetPlaylistJoins(self, playlist_id: str, joins: bool) -> bool:  # type: ignore[override]
+        pl = self._playlists.get(playlist_id)
+        if pl is None or pl.smart is None:
+            return False
+        pl.smart.joins = joins
+        self._playlists.save()
+        if joins:
+            self.JoinNewWallpapers()
+        return True
+
+    def JoinNewWallpapers(self) -> int:  # type: ignore[override]
+        waiting = [pl for pl in self._playlists.all() if pl.smart and pl.smart.joins]
+        if not waiting:
+            return 0
+        known = ratings.current()
+        there = {path for pl in waiting for path in pl.wallpaper_paths}
+        found = [
+            str(path) for path in wallpapers.installed(self._library_folders(known.library))
+            if str(path) in there or steam.is_complete(path)
+        ]
+        joined = left = 0
+        for pl in waiting:
+            new, gone = self._joiner.update(pl, found, known)
+            if new or gone:
+                logger.info("Playlist %s: %d joined, %d left", pl.name, new, gone)
+            joined, left = joined + new, left + gone
+        if joined or left:
+            self._playlists.save()
+            self._update_tick_timer()
+        return joined
+
+    def _join_new(self, again: bool) -> bool:
+        """New downloads join the smart playlists also while the app is closed."""
+        try:
+            self.JoinNewWallpapers()
+        except Exception:
+            logger.exception("Can't look for new wallpapers for the playlists")
+        return again
 
     def RemoveFromPlaylist(self, playlist_id: str, index: int) -> bool:  # type: ignore[override]
         pl = self._playlists.get(playlist_id)
@@ -987,6 +1068,8 @@ class MuralCoreService(IMuralCore):
         if index < len(pl.item_durations):
             pl.item_durations.pop(index)
         pl.current_index = max(0, min(pl.current_index, len(pl.wallpaper_paths) - 1))
+        if pl.smart:
+            pl.smart.remember([removed], wanted=False)
         self._playlists.save()
         logger.info("RemoveFromPlaylist %s: index %d (%s)", pl.name, index, Path(removed).name)
         return True

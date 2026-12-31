@@ -61,6 +61,7 @@ WALLPAPER PLAYBACK
 
 LIBRARY
 - Browse 700+ local Wallpaper Engine workshop files with thumbnail previews
+- Smart playlists: type "Car", choose from what was found, and new downloads join by themselves
 - Clear thumbnails, from the whole animation of a preview or drawn by the engine
 - Full metadata: title, author, resolution, file size, tags, description
 - Parsed from each wallpaper's project.json automatically

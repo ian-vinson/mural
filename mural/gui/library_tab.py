@@ -635,6 +635,8 @@ class LibraryTab(QWidget):
     surprise_requested: ClassVar[Signal] = Signal()
     # Other wallpapers may be hidden now.
     ratings_changed: ClassVar[Signal] = Signal()
+    # Wallpapers came, went or were updated.
+    library_changed: ClassVar[Signal] = Signal()
 
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
@@ -1006,6 +1008,7 @@ class LibraryTab(QWidget):
             self._rebuild_tag_row()
             self._show_marks()
             self._start_thumbnail_generation()
+            self.library_changed.emit()
         self._update_status()
         self._say_what_changed(first)
         self.ask_steam_for_ratings()
@@ -1031,6 +1034,10 @@ class LibraryTab(QWidget):
         thumbnail_gen.forget_old(info.path for info in self._all_infos)
         real_picture.forget_others(info.path for info in self._all_infos)
         self.thumbnails.make_missing(info.path for info in self._all_infos)
+
+    def paths(self) -> list[str]:
+        """All installed wallpapers, also those that are hidden."""
+        return [info.path for info in self._all_infos]
 
     def make_missing_thumbnails(self) -> int:
         """Look again for wallpapers without a clear picture. Returns how many there are."""

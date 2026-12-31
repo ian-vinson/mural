@@ -7,6 +7,8 @@ All notable changes to Mural are documented here.
 ## [Unreleased]
 
 ### Added
+- "Suggested for you" in the Playlist tab: up to eight playlists that could be made of the installed wallpapers
+- Smart playlists: type a word such as "Car", and Mural finds the wallpapers by name, tags and description, with related words from a list you can change. New downloads that match join by themselves
 - The Create tab: make wallpapers from your own pictures and videos, with a live preview, and share them as one
   `.mural` file. It works without Steam and Wallpaper Engine. `mural-cli create check` explains mistakes in a folder
   made by hand, and `docs/CREATIONS.md` describes the format.

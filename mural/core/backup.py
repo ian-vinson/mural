@@ -26,7 +26,7 @@ from typing import Any
 
 from mural import __version__, config
 from mural.backend import steam
-from mural.core import automation, library, monitor_manager, options, playlist, profiles
+from mural.core import automation, library, monitor_manager, options, playlist, profiles, smart
 from mural.core.creations import FOLDER as creations_folder
 from mural.utils.properties import parse_properties, read_project
 from mural.utils.workshop import APP_ID
@@ -67,6 +67,12 @@ def _is_playlists(data: Any) -> bool:
     return _all(data, lambda one: isinstance(one.get("id"), str) and isinstance(one.get("name"), str)
                 and _all_text(one.get("wallpaper_paths", [])) and _all_text(one.get("monitor_assignments", []))
                 and isinstance(one.get("item_durations", []), list) and playlist.Playlist.from_dict(one) is not None)
+
+
+def _is_words(data: Any) -> bool:
+    return isinstance(data, dict) and data.get("version") == smart.VERSION and isinstance(data.get("items"), dict) and all(
+        isinstance(one, dict) and _all_text(one.get("added", [])) and _all_text(one.get("removed", []))
+        for one in data["items"].values())
 
 
 def _is_profiles(data: Any) -> bool:
@@ -137,6 +143,7 @@ def _parts() -> dict[str, _Part]:
         "profiles": _Part("Profiles", profiles.PROFILES_FILE, _is_profiles, []),
         "automation": _Part("Automation", automation.AUTOMATION_FILE, _is_automation,
                             {"version": automation.VERSION, "rules": [], "done": {}}),
+        "words": _Part("Words for smart playlists", smart.WORDS_FILE, _is_words, {"version": smart.VERSION, "items": {}}),
     }
 
 
@@ -297,8 +304,9 @@ def read(source: Path) -> Backup:
         raise BackupError("This backup is from a newer Mural. Update Mural to restore it.")
     contents = {key: data.get(key) for key in ("files", "creations", "left_out", "home")}
     files, parts = contents["files"], _parts()
-    if data.get("check") != _check(contents) or not isinstance(files, dict) or set(files) != set(parts):
+    if data.get("check") != _check(contents) or not isinstance(files, dict) or set(files) | {"words"} != set(parts):
         raise BackupError("This backup is damaged. Something in it was changed or is missing.")
+    files.setdefault("words", parts["words"].empty)  # older ones don't have it
     move = _mover(str(contents["home"] or ""))
     moved = {name: _moved(files[name], move) for name in parts}
     for name, part in parts.items():
@@ -485,7 +493,12 @@ def _of_automation(now: Any, new: Any) -> list[str]:
     return [f"{_count(len(old), 'rule')} → {_count(len(other), 'rule')}"]
 
 
+def _of_words(now: Any, new: Any) -> list[str]:
+    names = _differing(now["items"], new["items"])
+    return [f"The words of {_count(len(names), 'theme')} change: {', '.join(sorted(names))}"] if names else []
+
+
 _LINES: dict[str, Callable[[Any, Any], list[str]]] = {
     "settings": _of_settings, "monitors": _of_monitors, "playlists": _of_named, "library": _of_library,
-    "options": _of_options, "profiles": _of_named, "automation": _of_automation,
+    "options": _of_options, "profiles": _of_named, "automation": _of_automation, "words": _of_words,
 }

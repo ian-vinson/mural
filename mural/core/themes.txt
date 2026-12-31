@@ -1,0 +1,487 @@
+# Word lists for smart playlists.
+#
+# [Name]     A theme. Somebody who types its name gets everything below.
+# called:    Other names somebody may type for it.
+# words:     Words that say a wallpaper belongs to it. Whole words only, so "car" doesn't
+#            find "Cartoon". The plural with s is found too, and "race car" finds "racecar".
+#            Chinese and Korean words count anywhere in a text, as nothing separates them there.
+# unsure:    Words that mean something else as well. They only count together with
+#            another word of the same theme.
+# never:     What has one of the words in it, but means something else.
+# in:        The theme this one is a part of. Whoever looks for that one finds this one too.
+# suggest:   "no" if Mural doesn't offer it by itself.
+#
+# To change a list only for yourself, use "Words…" in Mural. That survives updates.
+
+[Cars]
+called: car, auto, automobile, vehicle, supercar, sports car, racing, 车, 汽车, 車, 自動車, クルマ, 자동차
+words: car, automobile, supercar, hypercar, sports car, race car, muscle car, sedan, coupe, roadster, jdm, drift car,
+  street racing, formula 1, f1, nascar, le mans, touge, 汽车, 跑车, 赛车, 轿车, 超跑, 飙车, 车, 車, 自動車, スポーツカー, レーシングカー, カー, 자동차, 스포츠카,
+  toyota, supra, honda, nissan, mazda, mitsubishi, lexus, infiniti, acura, datsun, porsche, ferrari, lamborghini, mclaren, bugatti, pagani, koenigsegg,
+  bmw, mercedes, mercedes benz, audi, volkswagen, bentley, rolls royce, aston martin, maserati, alfa romeo, chevrolet, camaro, corvette, pontiac, cadillac,
+  peugeot, renault, citroen, volvo, hyundai, tesla model s, delorean, lancia, shelby, amg, brabus, gtr, gt r, skyline r34, r32, r33, r34, r35, rx 7, rx7, rx 8, ae86, nsx, silvia, 240sx, 350z, 370z, 180sx,
+  wrx, sti, impreza, lancer evo, miata, mx 5, s2000, hachiroku, aventador, huracan, gallardo, murcielago, countach, veneno, chiron, veyron, gt3 rs, gt3rs, 911 turbo, carrera, m3 gtr, e30, e36, e46,
+  丰田, 本田, 日产, 马自达, 三菱, 保时捷, 法拉利, 兰博基尼, 迈凯伦, 宝马, 奔驰, 奥迪, 布加迪, トヨタ, ホンダ, ニッサン, マツダ, ポルシェ, フェラーリ, ランボルギーニ, スープラ, スカイライン
+unsure: subaru, mustang, civic, jaguar, lotus, mini, ford, dodge, charger, challenger, viper, ram, fiat, golf, beetle, polo, focus, accord, skyline, evo, eclipse, tesla, jeep, lancer, seat, opel, saab, kia, genesis, garage, turbo, drift, drifting, stance, 漂移, ドリフト, racing, racer, race, engine, highway, vehicle, m3, m4, m5, 86, 911, gt, gt3, z, rs, type r, 高速公路
+never: cable car, train car, car seat, car wash, wind mill, 风车, 風車, 火车, 火車, 电车, 電車, 列车, 列車, 車站, 车站, 马车, 馬車, 自行车, 自転車, 摩托车, 停车, 車掌, ホンダ味, bmw motorrad
+
+[Motorcycles]
+called: motorcycle, motorbike, bike, 摩托车, バイク, 오토바이
+words: motorcycle, motorbike, biker, superbike, harley, harley davidson, ducati, kawasaki, yamaha r1, hayabusa, triumph bonneville, moto gp, motogp, akira bike, 摩托车, 机车, バイク, オートバイ, 오토바이
+unsure: suzuki, yamaha, ninja, chopper, bike, scooter, vespa
+
+[Space]
+called: universe, cosmos, outer space, 太空, 宇宙, 우주
+words: space, outer space, galaxy, galaxies, cosmos, cosmic, universe, nebula, nebulae, milky way, supernova, black hole, wormhole, neutron star, pulsar, quasar, solar system, planet, planetary, starfield, starscape, stargazing, astronaut, cosmonaut, spaceship, spacecraft, space station, starship, interstellar, asteroid, comet, meteor, meteor shower, mars, jupiter, saturn, neptune, uranus, exoplanet, earth from space, lunar, eclipse, constellation, andromeda, nasa, apollo 11, spacex, hubble, webb telescope,
+  太空, 宇宙, 银河, 星云, 星空, 星球, 行星, 黑洞, 宇航员, 太阳系, 流星, 銀河, 星雲, 惑星, 宇宙船, 宇宙飛行士, 太陽系, ブラックホール, ギャラクシー, 우주, 은하, 행성
+unsure: star, moon, earth, sun, orbit, rocket, mercury, venus, pluto, void, 星, 月球, 地球
+never: spacebar, space bar, star wars, star rail, black star, rock star, all star, 星穹铁道, sailor mars, sailor moon, dead space, disk space, my space, personal space, bruno mars
+
+[Nature]
+called: landscape, scenery, outdoors, 自然, 风景, 風景, 자연
+words: nature, landscape, scenery, forest, woods, woodland, jungle, rainforest, mountain, mountains, river, lake, waterfall, valley, meadow, field of flowers, canyon, cliff, countryside, wilderness, glacier, aurora, northern lights, autumn, foliage, creek, lagoon, island, mossy, bamboo forest, desert, dunes, savanna, tundra, fjord,
+  自然, 风景, 森林, 山水, 雪山, 瀑布, 湖泊, 河流, 草原, 极光, 秋天, 風景, 滝, 山脈, 湖, 紅葉, オーロラ, 숲, 풍경, 자연
+unsure: tree, trees, spring, summer, sky, cloud, clouds, leaf, leaves, grass, wind, hill, park, garden, 树, 山, 云
+never: true nature, second nature, nature of, black forest cake
+
+[Sea]
+called: ocean, beach, underwater, 海, 바다
+in: Nature
+words: ocean, sea, beach, seaside, seashore, coast, underwater, coral reef, tide, surf, shipwreck, lighthouse, waves crashing, deep sea, 海洋, 大海, 海边, 海滩, 海底, 沙滩, 海浪, 海辺, 砂浜, 海岸, 深海, ビーチ, 바다, 해변
+unsure: wave, waves, 海, ship, boat, sail, island
+never: wuthering waves, sea of thieves, 上海, 海报, heat waves, sound waves, 北海道
+
+[Sunset]
+called: sunrise, dusk, dawn, golden hour, 日落, 夕陽
+in: Nature
+words: sunset, sunrise, golden hour, twilight, dusk, 日落, 夕阳, 黄昏, 日出, 晚霞, 夕陽, 夕焼け, 日の出, 朝焼け, 노을, 석양
+never: twilight princess, dusk till dawn, sunset overdrive, until dawn
+
+[Flowers]
+called: flower, blossom, 花
+in: Nature
+words: flower, blossom, blooming, cherry blossom, sakura tree, sunflower, lavender, tulip, daisy, poppy field, wildflower, bouquet, wisteria, hydrangea, peony, 樱花, 花海, 花园, 向日葵, 薰衣草, 玫瑰, 桜, 花畑, ひまわり, 벚꽃
+unsure: sakura, rose, lily, lotus, petal, garden, 花, 樱
+never: haruno sakura, sakura haruno, sakura miko, sakura matou, 花火, 花梨
+
+[Rain]
+called: rainy, storm, thunderstorm, 雨, 비
+words: rain, raining, rainy, rainfall, raindrop, downpour, drizzle, thunderstorm, rainstorm, lightning storm, umbrella, 下雨, 雨天, 雨夜, 雨, 雷雨, 暴雨, 梅雨, 雨音, 傘, レイン, 비오는, 빗소리
+unsure: storm, stormy, thunder, lightning, wet, puddle
+never: rain world, rainbow, make it rain, red rain, risk of rain, 甘雨, 星雨, 雨宫, 雨宮, 雨林
+
+[Winter]
+called: snow, snowy, 冬, 雪, 겨울
+words: winter, snow, snowy, snowfall, snowflake, snowing, snowman, blizzard, frozen lake, icicle, frosty, 冬天, 下雪, 雪花, 雪景, 冬日, 雪夜, 冬, 吹雪, 雪景色, 겨울, 눈오는
+unsure: ice, frost, cold, 雪
+never: snow white, winter soldier, 雪之下, 雪ノ下, 雪泉, 雪菜, winterfell, snow leopard, snow fox, 桜吹雪, 雪狐
+
+[Animals]
+called: animal, pet, wildlife, creatures, 动物, 動物, 동물
+words: animal, wildlife, wolf, wolves, tiger, lion, lioness, leopard, panther, cheetah, bear cub, polar bear, panda, red panda, elephant, giraffe, zebra, rhino, horse, stallion, deer, stag, reindeer, moose, squirrel, rabbit, hedgehog, raccoon, otter, koala, sloth, monkey, gorilla, capybara, whale, dolphin, shark, orca, jellyfish, octopus, sea turtle, penguin, owl, eagle, falcon, hawk, raven, crow, parrot, hummingbird, peacock, swan, flamingo, butterfly, butterflies, firefly, fireflies, dragonfly, frog, gecko, lizard, snake, koi, goldfish, aquarium, hamster, ferret, duckling,
+  动物, 狼, 老虎, 狮子, 熊猫, 兔子, 狐狸, 鲸鱼, 海豚, 水母, 企鹅, 蝴蝶, 金鱼, 锦鲤, 萤火虫, 動物, 鯨, イルカ, ペンギン, クジラ, うさぎ, 狐, 늑대, 호랑이, 고래, 토끼
+unsure: fox, bear, bird, fish, mouse, bat, duck, turtle, bunny, spider, jaguar, crab, bee, seal, ram, viper, cobra, 熊, 鸟, 鱼
+never: bunny girl, bunny suit, bunny outfit, playboy bunny, spider man, spider gwen, megan fox, fox girl, wolf girl, crow country, sekiro wolf, lion king, white wolf, bear grylls, mouse interactive, mouse follow, mouse trail, 水母酱, sonic the hedgehog, shadow the hedgehog, animal crossing, shark blue, koi no yokan, uncle panda, snake eater, solid snake, lone wolf, werewolf, wonder egg
+
+[Cats]
+called: cat, kitten, kitty, 猫, 貓, 고양이
+in: Animals
+words: cat, kitten, kitty, kitties, feline, black cat, meow, neko atsume, 小猫, 猫咪, 黑猫, 猫, 貓, ねこ, ネコ, 黒猫, 고양이
+never: cat girl, catgirl, catwoman, hello kitty, cat ears, 猫娘, 猫耳, 熊猫, cat burglar, felicia hardy black cat, 猫又, marvel black cat
+
+[Dogs]
+called: dog, puppy, doggo, 狗, 犬, 개
+in: Animals
+words: dog, puppy, puppies, doggo, corgi, shiba, shiba inu, husky, golden retriever, labrador, dachshund, poodle, german shepherd, 狗, 小狗, 柯基, 柴犬, 哈士奇, 子犬, 강아지
+unsure: doge, 犬
+never: sleeping dogs, watch dogs, hot dog, dog tag, 犬夜叉, 热狗, reservoir dogs, stray dogs
+
+[Cities]
+called: city, town, urban, cityscape, 城市, 都市, 도시
+words: city, cityscape, metropolis, megacity, downtown, skyscraper, urban, rooftop, city street, city lights, back alley, new york, manhattan, brooklyn, tokyo, shibuya, shinjuku, akihabara, osaka, kyoto, hong kong, shanghai, chongqing, seoul, singapore, london, paris, venice, chicago, los angeles, san francisco, las vegas, dubai, amsterdam, night city,
+  城市, 都市, 街道, 夜景, 东京, 上海, 重庆, 香港, 北京, 霓虹, 街角, 東京, 渋谷, 新宿, 大阪, 京都, 路地裏, 도시, 서울
+unsure: skyline, street, town, neon, building, bridge, alley, traffic, subway, 街
+never: tokyo ghoul, tokyo revengers, street fighter, vice city stories, assassins creed london, paris hilton, 东京喰种, 東京喰種, 東京リベンジャーズ, raccoon city, city hunter, silent hill
+
+[Cyberpunk]
+called: synthwave, futuristic, 赛博朋克, サイバーパンク
+words: cyberpunk, cyber city, cybercity, synthwave, retrowave, outrun, vaporwave, neon city, neon lights, blade runner, dystopian, night city, edgerunners, 赛博朋克, 赛博, 蒸汽波, サイバーパンク, 사이버펑크
+unsure: cyber, neon, futuristic, cyborg, android, hologram, 霓虹
+
+[Fantasy]
+called: 奇幻, 幻想, ファンタジー
+words: fantasy, dragon, wizard, sorceress, sorcerer, elf, elven, fairy, enchanted, castle, dungeon, knight, paladin, medieval, unicorn, phoenix, griffin, mythical, witch, warlock, necromancer, 奇幻, 魔法, 巨龙, 精灵, 女巫, 骑士, 城堡, 魔女, ドラゴン, ファンタジー, エルフ, 魔法使い
+unsure: magic, demon, angel, sword, kingdom, crystal, rune, 龙, 龍, 幻想
+never: final fantasy, dragon ball, dragon maid, scarlet witch, hollow knight, dark knight, moon knight, arknights, fairy tail, dragon age, how to train your dragon, imagine dragons, castlevania, 龙珠, 精灵宝可梦, knight rider, witch hat, 假面骑士, 仮面ライダー
+
+[Japan]
+called: japanese, japanese style, 日本, 和风, 和風, 일본
+words: japan, japanese, torii, shrine, kyoto, mount fuji, mt fuji, samurai, ronin, katana, geisha, pagoda, ukiyo e, shinobi, zen garden, onsen, matsuri, 日本, 和风, 神社, 鸟居, 武士, 富士山, 浮世绘, 和風, 鳥居, 侍, 忍者, 祭り, 일본
+unsure: ninja, kimono, temple, sakura, shogun, oni
+never: samurai jack, cyberpunk samurai band, ninja turtles
+
+[Halloween]
+called: horror, spooky, scary, 万圣节, ハロウィン
+words: halloween, spooky, haunted, haunted house, jack o lantern, pumpkin, horror, zombie, graveyard, creepy, trick or treat, 万圣节, 恐怖, 南瓜, 僵尸, ハロウィン, ホラー, 할로윈
+unsure: ghost, skull, skeleton, vampire, bats, blood, witch
+never: ghost of tsushima, ghost in the shell, ghost recon, call of duty ghost
+
+[Christmas]
+called: xmas, holidays, santa, 圣诞, クリスマス
+words: christmas, xmas, santa, santa claus, christmas tree, gingerbread, mistletoe, noel, 圣诞, 圣诞节, 聖誕, クリスマス, サンタ, 크리스마스
+unsure: gift, ornament, reindeer, sleigh, holiday
+
+[Music]
+called: song, 音乐, 音楽, 음악
+words: music, musical, visualizer, visualiser, audio visualizer, equalizer, spectrum, guitar, piano, violin, saxophone, headphones, vinyl, turntable, lofi, lo fi, synthesizer, concert, album cover, spotify, music player, 音乐, 音频, 可视化, 钢琴, 吉他, 耳机, 歌曲, 音楽, ギター, ピアノ, ビジュアライザー, 음악
+unsure: audio, song, beat, bass, drum, band, dj, radio, rock, jazz
+never: audio responsive, audio reactive, no audio, with audio, no music, music by, with music, sound music, 音频响应, 音频识别, 音频互动, 音频可调整
+
+[Cozy]
+called: relaxing, chill, calm, cosy, 治愈
+words: cozy, cosy, relaxing, relax, chill, chilling, lofi, lo fi, fireplace, campfire, coffee shop, cafe, study room, reading nook, peaceful, comfy, serene, 治愈, 放松, 咖啡, 惬意, 温馨, 癒し, カフェ, 힐링
+unsure: calm, bedroom, window, tea, candle, sleep, sleeping, room, cabin, book
+never: windows, comfy cartel
+
+[Clocks]
+called: clock, 时钟, 時計, 시계
+words: clock, digital clock, analog clock, wristwatch, calendar, time and date, 时钟, 时间, 日历, 時計, カレンダー, 시계
+never: clockwork, clock tower, beat the clock, 时间旅行
+
+[Pixel Art]
+called: pixel, 8 bit, 16 bit, 像素, ドット絵
+words: pixel art, pixelart, pixelated, 8 bit, 8bit, 16 bit, 16bit, voxel, 像素, 像素风, ドット絵, 픽셀
+unsure: pixel, retro, sprite
+
+[Retro]
+called: vintage, old school, 复古, レトロ
+words: retro, vintage, crt, vhs, windows xp, windows 95, windows 98, arcade, cassette, nostalgia, nostalgic, 80s, 90s, y2k, frutiger aero, 复古, 怀旧, レトロ, 昭和
+unsure: old, classic, terminal
+
+[Abstract]
+called: minimal, minimalist, geometric, 抽象
+words: abstract, geometric, fractal, minimal, minimalist, minimalism, kaleidoscope, gradient, particles, liquid, fluid simulation, wireframe, 抽象, 极简, 几何, 粒子, 抽象的, ミニマル
+unsure: wave, lines, circle, cube, shape, simple, rgb
+never: minimal interactive
+
+[Superheroes]
+called: superhero, marvel, dc, comics, 漫威, 超级英雄
+words: marvel, avengers, spider man, spiderman, spider gwen, spider verse, spiderverse, miles morales, iron man, captain america, thor, hulk, black widow, black panther, deadpool, wolverine, x men, venom, scarlet witch, wanda maximoff, doctor strange, dr strange, loki, thanos, moon knight, daredevil, punisher, groot, batman, superman, wonder woman, joker, harley quinn, gotham, justice league, catwoman, nightwing, the flash, aquaman, supergirl, raven teen titans, starfire, 漫威, 蜘蛛侠, 钢铁侠, 蝙蝠侠, 超人, 死侍, 毒液, スパイダーマン, バットマン, 스파이더맨
+unsure: gwen, wanda, rogue, storm, maximoff, black cat, dc
+
+[Films and Series]
+called: movie, film, cinema, tv, television, 电影, 映画
+words: movie, film, cinema, star wars, darth vader, jedi, sith, mandalorian, grogu, lightsaber, lord of the rings, hobbit, gandalf, harry potter, hogwarts, game of thrones, targaryen, stranger things, breaking bad, john wick, interstellar movie, dune arrakis, the matrix, terminator, jurassic park, godzilla, king kong, blade runner, back to the future, rick and morty, simpsons, south park, spongebob, family guy, adventure time, futurama, gravity falls, shrek, pixar, disney, peaky blinders, squid game, the witcher netflix, wednesday addams, 电影, 星球大战, 哈利波特, 指环王, 哥斯拉, 映画, スターウォーズ
+unsure: matrix, alien, predator, dune, vader, television
+
+[Anime]
+called: manga, 动漫, 动画, アニメ, 애니
+words: anime, manga, waifu, otaku, chibi, shoujo, shonen, isekai, 动漫, 二次元, 番剧, 新番, アニメ, 漫画, 애니메이션
+suggest: no
+
+[Hatsune Miku and Vocaloid]
+called: miku, hatsune miku, vocaloid, 初音, 初音未来, 初音ミク, ボカロ
+in: Anime
+words: hatsune miku, miku, vocaloid, kagamine rin, kagamine len, megurine luka, luo tianyi, project sekai, project diva, 初音未来, 初音, 洛天依, 世界计划, 初音ミク, ボーカロイド, ボカロ, 鏡音リン, 巡音ルカ, プロセカ, 하츠네 미쿠
+never: nakano miku, miku nakano, sakura miku nakano
+
+[Demon Slayer]
+called: kimetsu no yaiba, 鬼灭之刃, 鬼滅の刃
+in: Anime
+words: demon slayer, kimetsu, kimetsu no yaiba, tanjiro, nezuko, zenitsu, inosuke, rengoku, shinobu kocho, giyu tomioka, muzan, 鬼灭之刃, 鬼灭, 祢豆子, 鬼滅の刃, 炭治郎, 禰豆子, 귀멸의 칼날
+
+[Jujutsu Kaisen]
+called: jjk, 咒术回战, 呪術廻戦
+in: Anime
+words: jujutsu kaisen, jjk, gojo, gojo satoru, sukuna, itadori, megumi fushiguro, nobara, toji fushiguro, 咒术回战, 五条悟, 宿傩, 呪術廻戦, 両面宿儺, 주술회전
+
+[Chainsaw Man]
+called: 电锯人, チェンソーマン
+in: Anime
+words: chainsaw man, chainsawman, makima, reze, denji, pochita, 电锯人, 玛奇玛, 蕾塞, チェンソーマン, マキマ, レゼ, 체인소 맨
+
+[One Piece]
+called: 海贼王, 航海王, ワンピース
+in: Anime
+words: one piece, luffy, zoro, nico robin, sanji, shanks, straw hat, boa hancock, 海贼王, 航海王, 路飞, 索隆, ワンピース, ルフィ, ゾロ, 원피스
+unsure: nami, going merry
+never: one piece swimsuit, one piece dress
+
+[Naruto and Boruto]
+called: naruto, boruto, 火影忍者, ナルト
+in: Anime
+words: naruto, boruto, uchiha, sasuke, itachi, kakashi, hinata hyuga, haruno sakura, sakura haruno, akatsuki, sharingan, uzumaki, tsunade, jiraiya, 火影忍者, 火影, 佐助, 鸣人, 卡卡西, 晓组织, ナルト, サスケ, 나루토
+
+[Dragon Ball]
+called: dbz, 龙珠, ドラゴンボール
+in: Anime
+words: dragon ball, dragonball, dbz, goku, vegeta, super saiyan, gohan, kamehameha, frieza, shenron, 龙珠, 悟空, 赛亚人, ドラゴンボール, 드래곤볼
+never: 黑神话悟空, 黑神话 悟空, black myth wukong, 孙悟空传
+
+[Evangelion]
+called: neon genesis evangelion, nge, eva, 新世纪福音战士, エヴァンゲリオン
+in: Anime
+words: evangelion, ayanami, rei ayanami, asuka langley, asuka, shinji ikari, eva unit, eva 01, eva 02, 福音战士, 绫波丽, 明日香, 初号机, エヴァンゲリオン, 綾波レイ, 綾波, 初号機, 에반게리온
+unsure: eva, nerv, rei
+
+[Attack on Titan]
+called: aot, shingeki no kyojin, 进击的巨人, 進撃の巨人
+in: Anime
+words: attack on titan, shingeki no kyojin, eren yeager, eren jaeger, mikasa, levi ackerman, survey corps, colossal titan, 进击的巨人, 三笠, 利威尔, 進撃の巨人, ミカサ, 진격의 거인
+
+[Bleach]
+called: 境界, 死神, ブリーチ
+in: Anime
+words: ichigo kurosaki, kurosaki ichigo, rukia, zangetsu, bankai, aizen, hollow ichigo, thousand year blood war, yoruichi, ulquiorra, 黑崎一护, 千年血战, ブリーチ, 黒崎一護
+unsure: bleach, ichigo, hollow, soul society, orihime
+
+[Frieren]
+called: sousou no frieren, 葬送的芙莉莲, 葬送のフリーレン
+in: Anime
+words: frieren, sousou no frieren, himmel, stark and fern, 芙莉莲, 葬送的芙莉莲, フリーレン, 葬送のフリーレン, 프리렌
+unsure: fern
+
+[Re:Zero]
+called: rezero, 从零开始的异世界生活, リゼロ
+in: Anime
+words: re zero, rezero, emilia rezero, subaru natsuki, rem and ram, 从零开始的异世界, 雷姆, 蕾姆, 艾米莉亚, リゼロ, レムとラム, 리제로
+unsure: rem, emilia, ram
+
+[Fate]
+called: fate stay night, fgo, fate grand order, 命运之夜, フェイト
+in: Anime
+words: fate stay night, fate grand order, fgo, fate zero, artoria, saber alter, gilgamesh, tohsaka rin, rin tohsaka, scathach, mash kyrielight, jeanne alter, unlimited blade works, 命运之夜, 远坂凛, 遠坂凛, アルトリア, 페이트
+unsure: fate, saber, archer, ishtar
+
+[Studio Ghibli]
+called: ghibli, miyazaki, totoro, 吉卜力, 宫崎骏, ジブリ
+in: Anime
+words: ghibli, totoro, spirited away, princess mononoke, mononoke, howls moving castle, howl s moving castle, kiki s delivery service, ponyo, nausicaa, laputa, castle in the sky, chihiro, no face, 吉卜力, 宫崎骏, 龙猫, 千与千寻, 幽灵公主, 哈尔的移动城堡, 天空之城, ジブリ, トトロ, 千と千尋, もののけ姫, 토토로, 지브리
+
+[Spy x Family]
+called: spy family, 间谍过家家, スパイファミリー
+in: Anime
+words: spy x family, spy family, yor forger, anya forger, loid forger, forger, 间谍过家家, 约尔, 阿尼亚, スパイファミリー, アーニャ, 스파이 패밀리
+
+[Makoto Shinkai]
+called: your name, kimi no na wa, 新海诚, 新海誠
+in: Anime
+words: makoto shinkai, kimi no na wa, weathering with you, 5 centimeters per second, garden of words, suzume, mitsuha, 新海诚, 你的名字, 天气之子, 铃芽之旅, 秒速五厘米, 言叶之庭, 新海誠, 君の名は, 天気の子, すずめの戸締まり, 秒速5センチメートル
+
+[Initial D]
+called: 头文字d, 頭文字d
+in: Anime, Cars
+words: initial d, fujiwara tofu, takumi fujiwara, 头文字d, 藤原豆腐店, 頭文字d, 이니셜 D
+
+[Games]
+called: game, gaming, video game, videogame, 游戏, ゲーム, 게임
+words: game, gaming, videogame, video game, playstation, xbox, nintendo, 游戏, ゲーム, 게임
+unsure: gamer, steam, sega
+never: squid game, game of thrones, no game no life, the imitation game, game over man
+suggest: no
+
+[Genshin Impact]
+called: genshin, 原神
+in: Games
+words: genshin, genshin impact, raiden shogun, hu tao, ganyu, zhongli, furina, nahida, venti, klee, keqing, kamisato ayaka, yae miko, yelan, eula genshin, 原神, 胡桃, 甘雨, 雷电将军, 芙宁娜, 纳西妲, 神里绫华, 八重神子, 钟离, 雷電将軍, 원신
+unsure: teyvat, liyue, paimon
+
+[Honkai]
+called: honkai star rail, hsr, honkai impact, 崩坏, 崩坏星穹铁道, 崩壊
+in: Games
+words: honkai, star rail, honkai impact, acheron, firefly honkai, kafka honkai, castorice, 崩坏, 星穹铁道, 流萤, 黄泉, 黑天鹅, 银狼, 花火, 遐蝶, 雷电芽衣, 崩壊, スターレイル, 스타레일
+unsure: kafka, sparkle, robin, silver wolf, black swan
+
+[Zenless Zone Zero]
+called: zzz, 绝区零, ゼンレスゾーンゼロ
+in: Games
+words: zenless zone zero, zzz, miyabi hoshimi, hoshimi miyabi, ellen joe, 绝区零, 星见雅, 艾莲, 朱鸢, ゼンレスゾーンゼロ, 星見雅, 젠레스
+unsure: miyabi, burnice, jane doe
+
+[Wuthering Waves]
+called: wuwa, 鸣潮, 鳴潮
+in: Games
+words: wuthering waves, wuwa, shorekeeper, carlotta wuthering, camellya, changli, jinhsi, cartethyia, 鸣潮, 守岸人, 长离, 今汐, 椿 鸣潮, 鳴潮, 명조
+
+[Arknights]
+called: 明日方舟, アークナイツ
+in: Games
+words: arknights, endfield, amiya, kal tsit, texas arknights, 明日方舟, 终末地, 凯尔希, 阿米娅, 德克萨斯, アークナイツ, 명일방주
+unsure: skadi, surtr, exusiai
+
+[Azur Lane]
+called: 碧蓝航线, アズールレーン
+in: Games
+words: azur lane, prinz eugen, 碧蓝航线, 欧根亲王, アズールレーン, 벽람항로
+unsure: belfast, atago, taihou, ägir, enterprise
+
+[Blue Archive]
+called: 碧蓝档案, 蔚蓝档案, ブルーアーカイブ
+in: Games
+words: blue archive, shiroko, hoshino blue archive, arona, 碧蓝档案, 蔚蓝档案, 砂狼白子, ブルーアーカイブ, ブルアカ, 블루 아카이브
+unsure: hoshino, hina, plana
+
+[Goddess of Victory: Nikke]
+called: nikke, 胜利女神, メガニケ
+in: Games
+words: nikke, goddess of victory, 胜利女神, 尼姬, メガニケ, 니케
+
+[Brown Dust]
+called: browndust, brown dust 2, 棕色尘埃
+in: Games
+words: browndust, brown dust, browndust 2, 棕色尘埃, ブラウンダスト, 브라운더스트
+
+[Senran Kagura]
+called: 闪乱神乐, 閃乱カグラ
+in: Games
+words: senran kagura, yumi senran, 闪乱神乐, 閃乱カグラ, 섬란 카구라
+unsure: kagura, asuka, homura, yumi, 雪泉
+
+[Touhou]
+called: touhou project, 东方, 东方project, 東方, 東方project
+in: Games
+words: touhou, reimu hakurei, hakurei reimu, marisa kirisame, flandre scarlet, remilia scarlet, sakuya izayoi, cirno, koishi komeiji, 东方project, 博丽灵梦, 雾雨魔理沙, 東方project, 博麗霊夢, 霧雨魔理沙, 동방 프로젝트
+unsure: reimu, marisa, flandre, 东方, 東方
+
+[The Legend of Zelda]
+called: zelda, 塞尔达, ゼルダの伝説
+in: Games
+words: zelda, legend of zelda, breath of the wild, botw, totk, tears of the kingdom, hyrule, ocarina of time, majora s mask, triforce, twilight princess, wind waker, master sword, 塞尔达, 旷野之息, 荒野之息, 王国之泪, ゼルダ, 젤다
+unsure: link, ganon, navi
+
+[Pokémon]
+called: pokemon, 宝可梦, ポケモン
+in: Games
+words: pokemon, pikachu, charizard, gengar, eevee, umbreon, mewtwo, snorlax, bulbasaur, squirtle, gardevoir, lucario, rayquaza, pokeball, 宝可梦, 皮卡丘, 耿鬼, 伊布, ポケモン, ピカチュウ, ゲンガー, 포켓몬
+unsure: mew, ditto
+
+[Super Mario]
+called: mario, 马里奥, マリオ
+in: Games
+words: super mario, mario kart, princess peach, bowser, luigi, yoshi, rosalina, bowsette, mushroom kingdom, 马里奥, 碧姬公主, マリオ, ピーチ姫, 마리오
+unsure: mario, peach, daisy, toad
+
+[Stellar Blade]
+called: 剑星, ステラーブレイド
+in: Games
+words: stellar blade, 剑星, 星刃, ステラーブレイド, 스텔라 블레이드
+unsure: eve, lily, tachy
+
+[NieR]
+called: nier automata, 尼尔, ニーア
+in: Games
+words: nier, nier automata, 2b, yorha, nier replicant, 尼尔, 机械纪元, 尤尔哈, ニーア, 니어
+unsure: a2, 9s, automata
+
+[Final Fantasy]
+called: ff7, ffxiv, 最终幻想, ファイナルファンタジー
+in: Games
+words: final fantasy, ff7, ffvii, ffxiv, ff14, ffx, ffxv, sephiroth, cloud strife, tifa, tifa lockhart, aerith, chocobo, 最终幻想, 蒂法, 爱丽丝 最终幻想, ファイナルファンタジー, ティファ, セフィロス, 파이널 판타지
+unsure: yuna, cloud, lightning, moogle
+
+[Resident Evil]
+called: biohazard, 生化危机, バイオハザード
+in: Games
+words: resident evil, ada wong, leon s kennedy, leon kennedy, jill valentine, claire redfield, dimitrescu, umbrella corporation, racoon city, raccoon city, 生化危机, 艾达王, バイオハザード, 바이오하자드
+unsure: leon, ada, jill, nemesis
+
+[Grand Theft Auto]
+called: gta, gta 5, gta 6, rockstar games
+in: Games
+words: gta, grand theft auto, vice city, san andreas, los santos, liberty city, lucia caminos, 侠盗猎车
+unsure: lucia, jason, trevor
+
+[Diablo]
+called: 暗黑破坏神, ディアブロ
+in: Games
+words: diablo, sanctuary diablo, mephisto, tyrael, lilith diablo, 暗黑破坏神, 莉莉丝, ディアブロ, 디아블로
+unsure: lilith, inarius
+never: lamborghini diablo
+
+[Baldur's Gate]
+called: baldurs gate, bg3, 博德之门
+in: Games
+words: baldur s gate, baldurs gate, bg3, shadowheart, karlach, astarion, lae zel, minthara, 博德之门, 影心, 卡菈克, バルダーズ・ゲート
+
+[Souls Games]
+called: soulslike, fromsoftware
+in: Games
+words: elden ring, nightreign, malenia, ranni, dark souls, bloodborne, sekiro, demon s souls, solaire, firelink, artorias, 艾尔登法环, 黑暗之魂, 血源诅咒, 只狼, 女武神 艾尔登, エルデンリング, ダークソウル, ブラッドボーン, 엘든 링, 다크 소울
+unsure: melina, bonfire
+
+[League of Legends]
+called: lol, arcane, runeterra, 英雄联盟, リーグ・オブ・レジェンド
+in: Games
+words: league of legends, arcane, ahri, jinx, kai sa, kda, k da, akali, yasuo, runeterra, piltover, zaun, star guardian, spirit blossom, 英雄联盟, 双城之战, 金克丝, 阿狸, アーケイン, 리그 오브 레전드, 아리
+unsure: vi, lux, irelia, seraphine, caitlyn, evelynn, gwen, teemo, ekko
+never: arcane mage, arcane magic
+
+[Overwatch]
+called: 守望先锋, オーバーウォッチ
+in: Games
+words: overwatch, d va, tracer overwatch, widowmaker, kiriko, 守望先锋, オーバーウォッチ, 오버워치
+unsure: mercy, tracer, dva, genji, hanzo, ashe, reaper, juno
+
+[Apex Legends]
+called: apex, エーペックスレジェンズ
+in: Games
+words: apex legends, wraith apex, octane apex, 派派, エーペックス, 에이펙스
+unsure: apex, loba, wraith, octane, valkyrie, horizon, bangalore
+
+[Valorant]
+called: 无畏契约, ヴァロラント
+in: Games
+words: valorant, 无畏契约, ヴァロラント, 발로란트
+unsure: jett, reyna, sage, viper, omen, killjoy
+
+[Minecraft]
+called: 我的世界, マインクラフト
+in: Games
+words: minecraft, creeper minecraft, herobrine, enderman, 我的世界, マインクラフト, マイクラ, 마인크래프트
+unsure: creeper, steve, ender
+
+[Cyberpunk 2077]
+called: 2077, night city, edgerunners, 赛博朋克2077
+in: Games, Cyberpunk
+words: cyberpunk 2077, night city, johnny silverhand, judy alvarez, panam, arasaka, edgerunners, david martinez, lucyna, 赛博朋克2077, 边缘行者, 夜之城, エッジランナーズ
+unsure: rebecca, lucy, samurai, 2077
+
+[The Witcher]
+called: witcher, witcher 3, 巫师, ウィッチャー
+in: Games
+words: witcher, geralt, ciri, yennefer, triss, triss merigold, wild hunt, 巫师3, 猎魔人, 杰洛特, 希里, 叶奈法, ウィッチャー, 위쳐
+
+[Fallout]
+called: 辐射, フォールアウト
+in: Games
+words: fallout, vault boy, pip boy, pipboy, nuka cola, brotherhood of steel, vault tec, 辐射4, 辐射 新维加斯, 避难所, フォールアウト, 폴아웃
+
+[Persona]
+called: persona 5, p5, 女神异闻录, ペルソナ
+in: Games
+words: persona 3, persona 4, persona 5, p5r, p3r, phantom thieves, ann takamaki, makoto niijima, 女神异闻录, ペルソナ, 페르소나
+unsure: persona, joker, futaba
+
+[Clair Obscur: Expedition 33]
+called: expedition 33, clair obscur, 光与影
+in: Games
+words: clair obscur, expedition 33, maelle, gommage, 33号远征队
+
+[The First Descendant]
+called: first descendant, 第一后裔
+in: Games
+words: first descendant, bunny descendant, 第一后裔, 퍼스트 디센던트
+unsure: freyna, viessa, valby
+
+[Shooters]
+called: shooter, fps, 射击
+in: Games
+words: counter strike, cs go, csgo, cs2, call of duty, modern warfare, warzone, black ops, battlefield 1, battlefield 4, battlefield v, rainbow six, halo infinite, master chief, doom slayer, doom eternal, titanfall, team fortress, tf2, half life, bioshock, escape from tarkov, destiny 2, 反恐精英, 使命召唤, 战地, 彩虹六号
+unsure: halo, doom, destiny, battlefield, sniper, ghost
+
+[Other Games]
+called:
+in: Games
+words: bayonetta, hollow knight, silksong, undertale, deltarune, terraria, stardew valley, celeste, cuphead, hades supergiant, zagreus, ori and the blind forest, ori and the will, god of war, kratos, horizon zero dawn, aloy, last of us, ellie williams, uncharted, ghost of tsushima, death stranding, metal gear, silent hill, dead by daylight, devil may cry, dmc, vergil, tekken, street fighter, chun li, mortal kombat, guilty gear, blazblue, skullgirls, sonic the hedgehog, crash bandicoot, spyro, metroid, samus, kirby, splatoon, animal crossing, kingdom hearts, monster hunter, dragon age, mass effect, skyrim, elder scrolls, world of warcraft, starcraft, hearthstone, warframe, warhammer, dota, dota 2, smite, among us, fortnite, roblox, portal 2, five nights at freddy, fnaf, assassin s creed, assassins creed, far cry, tomb raider, lara croft, red dead redemption, outer wilds, subnautica, no man s sky, elite dangerous, star citizen, factorio, civilization vi, age of empires, black myth wukong, naraka, girls frontline, punishing gray raven, snowbreak, reverse 1999, path to nowhere, limbus company, project moon, dead cells, crow country, rain world, inside playdead, 黑神话, 少女前线, 战双, 尘白禁区, 空洞骑士, 只狼, 战神, 鬼泣, 怪物猎人, 剑网, 王者荣耀, 永劫无间, 阴阳师, 重返未来
+unsure: ori, sonic, portal, dante, wow, 2b
+suggest: no

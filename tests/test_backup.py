@@ -16,7 +16,7 @@ from PySide6.QtWidgets import QDialog, QFileDialog, QMessageBox
 
 from mural import config
 from mural.backend import steam
-from mural.core import automation, backup, library, monitor_manager, options, playlist, profiles
+from mural.core import automation, backup, library, monitor_manager, options, playlist, profiles, smart
 from mural.core.backup import BackupError
 from mural.core.options import WallpaperOptions
 from mural.gui import backup_box
@@ -280,6 +280,29 @@ def test_a_damaged_file_here(pc):
     assert pc.saved("playlists")[0]["name"] == "Calm"
     kept = list((pc.home / ".local/share/mural/backups").glob("playlists-*.damaged"))
     assert kept and kept[0].read_text() == "{ damaged"
+
+
+def test_smart_playlists_and_their_words(pc):
+    one, two = _fill(pc)
+    wanted = {"typed": "Car", "joins": True, "added": [one], "removed": [two]}
+    pc.save("playlists", [{"id": "p", "name": "Cars", "wallpaper_paths": [one], "smart": wanted}])
+    smart.save_words("Cars", ["trabant"], [])
+    file = _make(pc)
+    pc.save("playlists", [])
+    smart.save_words("Cars", [], ["porsche"])
+    assert "The words of 1 theme change: Cars" in [line for part in backup.compare(backup.read(file)) for line in part.lines]
+    backup.restore(backup.read(file))
+    assert pc.saved("playlists")[0]["smart"] == wanted and smart.theme_called("car").added == ("trabant",)
+
+
+def test_a_backup_from_before_there_were_words(pc):
+    _fill(pc)
+    file = _make(pc)
+    data = json.loads(file.read_text())
+    del data["files"]["words"]
+    data["check"] = backup._check({key: data[key] for key in ("files", "creations", "left_out", "home")})
+    file.write_text(json.dumps(data))
+    assert backup.compare(backup.read(file)) == []
 
 
 # --- the helper and the window --------------------------------------------------

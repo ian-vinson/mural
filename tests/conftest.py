@@ -16,7 +16,7 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 from PySide6.QtWidgets import QApplication  # noqa: E402
 
-from mural.core import creations, history, ratings, used  # noqa: E402
+from mural.core import creations, history, ratings, smart, used  # noqa: E402
 from mural.gui import arrivals, options_panel, window_size  # noqa: E402
 from mural.utils import real_picture  # noqa: E402
 
@@ -31,6 +31,7 @@ def _own_notes(monkeypatch, tmp_path_factory):
     monkeypatch.setattr(history, "HISTORY_FILE", folder / "history.json")
     monkeypatch.setattr(real_picture, "FOLDER", folder / "pictures")
     monkeypatch.setattr(creations, "FOLDER", folder / "creations")
+    monkeypatch.setattr(smart, "WORDS_FILE", folder / "theme-words.json")
     monkeypatch.setattr(used, "USED_FILE", folder / "used.json")
     monkeypatch.setattr(options_panel, "PANEL_FILE", folder / "panel.json")
     monkeypatch.setattr(window_size, "WINDOW_FILE", folder / "window.json")

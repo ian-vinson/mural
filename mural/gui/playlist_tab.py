@@ -15,7 +15,8 @@ Layout:
 from __future__ import annotations
 
 import json
-from collections.abc import Iterable
+import logging
+from collections.abc import Callable, Iterable
 from pathlib import Path
 from typing import Any
 
@@ -24,6 +25,7 @@ from PySide6.QtGui import QIcon, QImageReader, QPixmap
 from PySide6.QtWidgets import (
     QAbstractItemView,
     QCheckBox,
+    QDialog,
     QFileDialog,
     QGroupBox,
     QHBoxLayout,
@@ -42,12 +44,16 @@ from PySide6.QtWidgets import (
 
 from mural.backend import transitions
 from mural.core import ratings
+from mural.core.playlist import Smart
 from mural.gui import look
 from mural.gui.automation import title_of
 from mural.gui.monitors import MonitorBox
+from mural.gui.smart_playlist import SmartDialog, Suggestions
 from mural.gui.transition_picker import TransitionPicker, can_show_transitions
 from mural.gui.wallpaper_card import WallpaperInfo
 from mural.utils.thumbnail_gen import picture_of
+
+logger = logging.getLogger(__name__)
 
 _IMAGE_EXTS = {".jpg", ".jpeg", ".png", ".gif", ".webp", ".bmp"}
 
@@ -113,6 +119,8 @@ class PlaylistTab(QWidget):
         self._selected_id: str | None = None  # currently selected playlist id
         self._playlists: list[dict] = []       # cache from last GetPlaylists()
         self._monitor_names: list[str] = []    # connected monitor names
+        # All installed wallpapers. The library knows them.
+        self.installed: Callable[[], list[str]] = lambda: []
         self._build_ui()
         self._reload()
 
@@ -159,6 +167,12 @@ class PlaylistTab(QWidget):
         new_btn.clicked.connect(self._create_playlist)
         btn_row.addWidget(new_btn)
 
+        self._smart_btn = QPushButton("New Smart Playlist…")
+        self._smart_btn.setMinimumHeight(28)
+        self._smart_btn.setToolTip("Type a word such as Car, and Mural finds the wallpapers")
+        self._smart_btn.clicked.connect(lambda: self._create_smart())
+        layout.addWidget(self._smart_btn)
+
         self._del_btn = QPushButton("Delete")
         self._del_btn.setMinimumHeight(28)
         self._del_btn.setEnabled(False)
@@ -166,6 +180,11 @@ class PlaylistTab(QWidget):
         btn_row.addWidget(self._del_btn)
 
         layout.addLayout(btn_row)
+
+        self._suggest_btn = QPushButton("Suggested for You")
+        self._suggest_btn.setMinimumHeight(28)
+        self._suggest_btn.clicked.connect(self._show_suggestions)
+        layout.addWidget(self._suggest_btn)
 
         self._status_label = QLabel()
         self._status_label.setWordWrap(True)
@@ -182,11 +201,10 @@ class PlaylistTab(QWidget):
         layout.setContentsMargins(8, 8, 8, 8)
         layout.setSpacing(0)
 
-        # Empty-state hint shown when nothing is selected.
-        self._empty_label = QLabel("Select or create a playlist")
-        self._empty_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        look.text(self._empty_label, "muted")
-        layout.addWidget(self._empty_label)
+        # Shown when no playlist is selected.
+        self._suggestions = Suggestions()
+        self._suggestions.wanted.connect(self._create_smart)
+        layout.addWidget(self._suggestions)
 
         # Editor widget (hidden when nothing selected).
         self._editor = QWidget()
@@ -204,6 +222,26 @@ class PlaylistTab(QWidget):
         self._name_edit.editingFinished.connect(self._on_name_changed)
         name_row.addWidget(self._name_edit)
         ed_layout.addLayout(name_row)
+
+        self._smart_box = QWidget()
+        smart_row = QHBoxLayout(self._smart_box)
+        smart_row.setContentsMargins(0, 0, 0, 0)
+        self._smart_label = QLabel()
+        self._smart_label.setTextFormat(Qt.TextFormat.PlainText)
+        smart_row.addWidget(self._smart_label)
+        self._joins_chk = QCheckBox("New downloads join by themselves")
+        self._joins_chk.toggled.connect(self._on_joins_toggled)
+        smart_row.addWidget(self._joins_chk)
+        smart_row.addStretch()
+        change_btn = QPushButton("Change…")
+        change_btn.setToolTip("Look again, and choose what belongs to it")
+        change_btn.clicked.connect(self._change_smart)
+        smart_row.addWidget(change_btn)
+        normal_btn = QPushButton("Make It Normal")
+        normal_btn.setToolTip("Keep these wallpapers, but never look for more")
+        normal_btn.clicked.connect(self._make_normal)
+        smart_row.addWidget(normal_btn)
+        ed_layout.addWidget(self._smart_box)
 
         # Options row: shuffle + interval
         opts_row = QHBoxLayout()
@@ -355,7 +393,7 @@ class PlaylistTab(QWidget):
         """Return display string: name + optional shuffle badge + item count."""
         name = pl.get("name", "Untitled")
         count = len(pl.get("wallpaper_paths", []))
-        badge = " ⇌" if pl.get("shuffle", False) else ""
+        badge = (" ✦" if pl.get("smart") else "") + (" ⇌" if pl.get("shuffle", False) else "")
         return f"{name}{badge}  ({count})"
 
     def _rebuild_pl_list(self) -> None:
@@ -408,6 +446,14 @@ class PlaylistTab(QWidget):
         self._name_edit.blockSignals(True)
         self._name_edit.setText(pl.get("name", ""))
         self._name_edit.blockSignals(False)
+
+        wanted = Smart.from_dict(pl.get("smart"))
+        self._smart_box.setVisible(wanted is not None)
+        if wanted is not None:
+            self._smart_label.setText(f"Looks for “{wanted.typed}”")
+            self._joins_chk.blockSignals(True)
+            self._joins_chk.setChecked(wanted.joins)
+            self._joins_chk.blockSignals(False)
 
         self._shuffle_chk.blockSignals(True)
         self._shuffle_chk.setChecked(bool(pl.get("shuffle", False)))
@@ -483,7 +529,9 @@ class PlaylistTab(QWidget):
             self._wp_status.setText("")
 
     def _show_editor(self, visible: bool) -> None:
-        self._empty_label.setVisible(not visible)
+        self._suggestions.setVisible(not visible)
+        if not visible:
+            self._look_for_suggestions()
         self._editor.setVisible(visible)
         self._del_btn.setEnabled(visible)
 
@@ -521,6 +569,89 @@ class PlaylistTab(QWidget):
         # _rebuild_pl_list already restored the selection; just focus the name field.
         self._name_edit.selectAll()
         self._name_edit.setFocus()
+
+    # ------------------------------------------------------------------
+    # Smart playlists
+    # ------------------------------------------------------------------
+
+    def showEvent(self, event) -> None:  # type: ignore[override]  # noqa: N802
+        super().showEvent(event)
+        self._look_for_suggestions()
+
+    def _look_for_suggestions(self) -> None:
+        if self.isVisible() and self._selected_id is None and (paths := self.installed()):
+            self._suggestions.look(paths, [pl.get("wallpaper_paths", []) for pl in self._playlists])
+
+    def _show_suggestions(self) -> None:
+        self._pl_list.setCurrentItem(None)
+        self._pl_list.clearSelection()
+
+    def on_library_changed(self) -> None:
+        """Wallpapers came or went: put the new ones where they belong."""
+        if any(pl.get("smart") for pl in self._playlists):
+            try:
+                self._core.JoinNewWallpapers()
+                before = self._playlists
+                self._reload_playlists_only()
+                if self._playlists != before:
+                    self._reload()
+            except Exception as exc:
+                logger.info("Can't look for new wallpapers for the playlists: %s", exc)
+        self._look_for_suggestions()
+
+    def _create_smart(self, typed: str = "") -> None:
+        """Look for wallpapers, and make a playlist if somebody says so."""
+        if not self._core:
+            self._status_label.setText("Service unavailable — start mural-core.service")
+            return
+        dialog = SmartDialog(self.installed(), typed, parent=self)
+        if dialog.exec() != QDialog.DialogCode.Accepted:
+            return
+        try:
+            new_id = self._core.CreatePlaylist(dialog.name.text().strip())
+            self._save_smart(new_id, dialog)
+        except Exception as exc:
+            self._status_label.setText(f"Error: {exc}")
+            return
+        self._selected_id = new_id
+        self._reload()
+
+    def _save_smart(self, playlist_id: str, dialog: SmartDialog) -> None:
+        if not self._core.UpdateSmartPlaylist(playlist_id, json.dumps(dialog.smart().to_dict()), dialog.chosen()):
+            raise RuntimeError("Mural's helper couldn't save the playlist.")
+
+    def _change_smart(self) -> None:
+        pl = self._get_playlist(self._selected_id or "")
+        wanted = Smart.from_dict(pl.get("smart")) if pl else None
+        if wanted is None or not self._core:
+            return
+        dialog = SmartDialog(
+            self.installed(), wanted.typed, pl["name"], wanted, pl.get("wallpaper_paths", []), parent=self)
+        if dialog.exec() != QDialog.DialogCode.Accepted:
+            return
+        try:
+            self._save_smart(pl["id"], dialog)
+            self._core.SetPlaylistName(pl["id"], dialog.name.text().strip())
+        except Exception as exc:
+            self._status_label.setText(f"Error: {exc}")
+        self._reload()
+
+    def _on_joins_toggled(self, joins: bool) -> None:
+        if self._core and self._selected_id:
+            try:
+                self._core.SetPlaylistJoins(self._selected_id, joins)
+            except Exception as exc:
+                self._status_label.setText(f"Error: {exc}")
+            self._reload()
+
+    def _make_normal(self) -> None:
+        pl = self._get_playlist(self._selected_id or "")
+        if pl and self._core:
+            try:
+                self._core.UpdateSmartPlaylist(pl["id"], "", pl.get("wallpaper_paths", []))
+            except Exception as exc:
+                self._status_label.setText(f"Error: {exc}")
+            self._reload()
 
     def _delete_playlist(self) -> None:
         if not self._core or not self._selected_id:
