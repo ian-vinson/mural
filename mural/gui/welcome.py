@@ -13,10 +13,11 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from html import escape
 
-from PySide6.QtCore import Qt
+from PySide6.QtCore import QSize, Qt
 from PySide6.QtWidgets import QDialog, QHBoxLayout, QLabel, QPushButton, QVBoxLayout, QWidget
 
 from mural.config import CONFIG_DIR, MONITORS_FILE, SETTINGS_FILE
+from mural.gui.icon import app_icon
 
 logger = logging.getLogger(__name__)
 
@@ -97,8 +98,17 @@ class WelcomeGuide(QDialog):
         self.text.setWordWrap(True)
         self.text.setTextFormat(Qt.TextFormat.RichText)
         self.text.setAlignment(Qt.AlignmentFlag.AlignTop | Qt.AlignmentFlag.AlignLeft)
-        column.addWidget(self.count)
-        column.addWidget(self.title)
+        picture = QLabel()
+        picture.setPixmap(app_icon().pixmap(QSize(64, 64), self.devicePixelRatioF()))
+        picture.setAccessibleName("Mural")
+        words = QVBoxLayout()
+        words.addWidget(self.count)
+        words.addWidget(self.title)
+        head = QHBoxLayout()
+        head.setSpacing(14)
+        head.addWidget(picture)
+        head.addLayout(words, 1)
+        column.addLayout(head)
         column.addWidget(self.text)
         self._actions = QHBoxLayout()
         column.addLayout(self._actions)

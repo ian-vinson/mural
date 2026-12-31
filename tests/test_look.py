@@ -267,7 +267,7 @@ def quits(monkeypatch):
     monkeypatch.setattr(QApplication, "quit", lambda *_: said.append("quit"))
     messages = []
     monkeypatch.setattr(main.QSystemTrayIcon, "isVisible", lambda self: True)
-    monkeypatch.setattr(main.QSystemTrayIcon, "showMessage", lambda self, _title, text: messages.append(text))
+    monkeypatch.setattr(main.QSystemTrayIcon, "showMessage", lambda self, _title, text, _icon: messages.append(text))
     return SimpleNamespace(said=said, messages=messages)
 
 

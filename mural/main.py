@@ -39,7 +39,7 @@ import time
 from typing import TYPE_CHECKING, Any
 
 from PySide6.QtCore import Qt
-from PySide6.QtGui import QAction, QIcon
+from PySide6.QtGui import QAction
 from PySide6.QtWidgets import (
     QApplication,
     QMenu,
@@ -47,6 +47,8 @@ from PySide6.QtWidgets import (
     QSystemTrayIcon,
     QWidget,
 )
+
+from mural.gui.icon import app_icon, desktop_name
 
 if TYPE_CHECKING:
     from mural.gui.mainwindow import MainWindow
@@ -202,8 +204,7 @@ def _build_tray(app: QApplication, window: MainWindow) -> QSystemTrayIcon:
     """
     tray = QSystemTrayIcon(app)
 
-    icon = QIcon.fromTheme("video-display", QIcon.fromTheme("preferences-desktop-wallpaper"))
-    tray.setIcon(icon)
+    tray.setIcon(app_icon())
     tray.setToolTip(f"Mural {APP_VERSION}")
 
     def open_window() -> None:
@@ -352,7 +353,8 @@ def main(argv: list[str] | None = None) -> int:
     app.setApplicationName(APP_NAME)
     app.setApplicationVersion(APP_VERSION)
     app.setOrganizationName("Mural")
-    app.setDesktopFileName("mural")
+    app.setDesktopFileName(desktop_name())
+    app.setWindowIcon(app_icon())
     # Keep the process alive when the main window is closed (tray keeps it running).
     app.setQuitOnLastWindowClosed(False)
 

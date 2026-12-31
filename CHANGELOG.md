@@ -7,6 +7,7 @@ All notable changes to Mural are documented here.
 ## [Unreleased]
 
 ### Added
+- An icon of its own, and an entry in the app menu. `uninstall.sh` removes Mural again and keeps your settings.
 - Options for every wallpaper: size, alignment, position, zoom, flip, speed, volume, mute, reaction to sound,
   brightness, contrast, saturation, hue and border colour. Drag the picture in the preview to move it, scroll to
   zoom, or use the arrow keys.
@@ -81,6 +82,7 @@ All notable changes to Mural are documented here.
 - Double-clicking a wallpaper uses the monitor chosen in the panel instead of always the first one.
 
 ### Fixed
+- `install.sh` left out `mural-cli`, which the keyboard shortcuts need.
 - Web wallpapers lost what they had stored when Mural's service stopped, for example at logout.
 - "Next" showed the same wallpaper again every other time, because Steam's folder was listed twice.
 - Folders added to the library were forgotten when Mural was closed.

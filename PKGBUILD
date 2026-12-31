@@ -56,6 +56,9 @@ package() {
     install -Dm644 systemd/mural-core.service \
         "$pkgdir/usr/lib/systemd/user/mural-core.service"
 
+    # The icon and the entry in the app menu
+    scripts/desktop-files.sh install "$pkgdir/usr/share"
+
     install -dm755 \
         "$pkgdir/usr/share/plasma/wallpapers/com.mural.wallpaper"
     cp -r plasma-plugin/. \

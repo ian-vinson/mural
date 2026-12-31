@@ -80,6 +80,9 @@ modules:
             /app/share/systemd/user/mural-core.service
       - install -Dm644 flatpak/mural.desktop
             /app/share/applications/io.github.ian_vinson.Mural.desktop
+      # Flatpak only lets out icons with the name of the app
+      - for s in 16 22 24 32 48 64 128 256 512; do install -Dm644 mural/icons/hicolor/${s}x${s}/apps/mural.png
+            /app/share/icons/hicolor/${s}x${s}/apps/io.github.ian_vinson.Mural.png; done
       - install -Dm644 flatpak/io.github.ian_vinson.Mural.metainfo.xml
             /app/share/metainfo/io.github.ian_vinson.Mural.metainfo.xml
     sources:

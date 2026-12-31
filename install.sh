@@ -75,6 +75,16 @@ exec "${VENV_PYTHON}" -m mural.core.service "\$@"
 EOF
 chmod +x "${BIN_DIR}/mural-core"
 
+cat > "${BIN_DIR}/mural-cli" << EOF
+#!/usr/bin/env bash
+exec "${VENV_PYTHON}" -m mural.cli "\$@"
+EOF
+chmod +x "${BIN_DIR}/mural-cli"
+
+# The desktop may not look for programs in ~/.local/bin.
+"${SCRIPT_DIR}/scripts/desktop-files.sh" install "${HOME}/.local/share" "${BIN_DIR}/mural"
+echo "     Added Mural to the app menu"
+
 # ---------------------------------------------------------------------------
 # Plasma wallpaper plugin
 # ---------------------------------------------------------------------------
@@ -123,6 +133,4 @@ echo "Launch the GUI:          mural"
 echo "Service status:          systemctl --user status mural-core.service"
 echo "Service logs:            journalctl --user -u mural-core.service -f"
 echo ""
-echo "To uninstall:            systemctl --user disable --now mural-core.service"
-echo "                         rm -rf ${VENV_DIR} ${PLASMA_PLUGIN_DIR}"
-echo "                         rm ${BIN_DIR}/mural ${BIN_DIR}/mural-core"
+echo "To uninstall:            ${SCRIPT_DIR}/uninstall.sh"

@@ -2,7 +2,7 @@
 Name=Mural Wallpaper Controls
 Comment=Control the Mural animated wallpaper service
 Type=Application
-Icon=video-display
+Icon=mural
 X-KDE-GlobalShortcutType=Service
 Actions=pause-resume;next;random;stop;mute;icons;
 

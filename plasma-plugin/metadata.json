@@ -3,7 +3,7 @@
     "Id": "com.mural.wallpaper",
     "Name": "Mural",
     "Description": "Shows the wallpaper Mural is running behind your icons and widgets",
-    "Icon": "video-display",
+    "Icon": "mural",
     "Version": "0.3.0",
     "Website": "https://github.com/ian-vinson/mural",
     "BugReportUrl": "https://github.com/ian-vinson/mural/issues",

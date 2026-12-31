@@ -88,6 +88,7 @@ from mural.core.monitor_manager import normalize_monitor_name
 from mural.gui import look, monitors, notices
 from mural.gui.fade_overlay import FadeOverlay
 from mural.gui.library_tab import LibraryTab
+from mural.gui.icon import app_icon
 from mural.gui.monitor_map import MonitorMap, Showing
 from mural.gui.monitors import MonitorCombo, called
 from mural.gui.monitors_dialog import MonitorsDialog
@@ -1505,7 +1506,7 @@ class MainWindow(QMainWindow):
         """Say something, beside the tray icon if the window is closed."""
         self.statusBar().showMessage(message, 6000)
         if self.tray and not self.isVisible():
-            self.tray.showMessage("Mural", message)
+            self.tray.showMessage("Mural", message, app_icon())
 
     def _show_status(self, status: dict) -> None:
         """Show changes that happened outside this window."""

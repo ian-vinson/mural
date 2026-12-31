@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=Mural
+GenericName=Animated Wallpaper
+Comment=Animated wallpaper platform for Linux
+Exec=mural
+Icon=mural
+Categories=Settings;DesktopSettings;
+Keywords=wallpaper;animated;background;linux;ricing;
+StartupNotify=true
+StartupWMClass=mural

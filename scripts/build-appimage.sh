@@ -37,8 +37,6 @@ rm -rf "$BUILD_DIR"
 mkdir -p \
     "$APPDIR/usr/bin" \
     "$APPDIR/usr/lib" \
-    "$APPDIR/usr/share/applications" \
-    "$APPDIR/usr/share/icons/hicolor/256x256/apps" \
     "$APPDIR/usr/share/metainfo"
 
 # ---------------------------------------------------------------------------
@@ -73,45 +71,9 @@ WRAPPER
 chmod +x "$APPDIR/usr/bin/mural-cli"
 
 # ---------------------------------------------------------------------------
-# Desktop entry
+# Icon and desktop entry
 # ---------------------------------------------------------------------------
-cat > "$APPDIR/usr/share/applications/mural.desktop" << 'DESKTOP'
-[Desktop Entry]
-Type=Application
-Name=Mural
-GenericName=Animated Wallpaper
-Comment=Animated wallpaper platform for Linux
-Exec=mural %u
-Icon=mural
-Categories=Settings;DesktopSettings;
-Keywords=wallpaper;animated;background;linux;ricing;
-StartupNotify=true
-DESKTOP
-
-# ---------------------------------------------------------------------------
-# Icon — use existing asset or generate a minimal placeholder
-# ---------------------------------------------------------------------------
-ICON_OUT="$APPDIR/usr/share/icons/hicolor/256x256/apps/mural.png"
-if [ -f "$REPO_ROOT/mural/assets/mural.png" ]; then
-    cp "$REPO_ROOT/mural/assets/mural.png" "$ICON_OUT"
-else
-    echo "--> Generating placeholder icon..."
-    python3 << PYICON
-from PIL import Image, ImageDraw
-img = Image.new('RGBA', (256, 256), (26, 26, 46, 255))
-draw = ImageDraw.Draw(img)
-draw.ellipse([24, 24, 232, 232], fill=(91, 138, 247, 255))
-# Simple 'M' letterform via polygons
-pts = [
-    (68, 188), (68, 88), (96, 88), (128, 138),
-    (160, 88), (188, 88), (188, 188), (164, 188),
-    (164, 122), (138, 168), (118, 168), (92, 122),
-    (92, 188),
-]
-draw.polygon(pts, fill=(255, 255, 255, 240))
-img.save('$ICON_OUT')
-PYICON
-fi
+"$REPO_ROOT/scripts/desktop-files.sh" install "$APPDIR/usr/share"
 
 # ---------------------------------------------------------------------------
 # AppStream metainfo
