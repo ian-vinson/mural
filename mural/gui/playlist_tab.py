@@ -42,6 +42,7 @@ from PySide6.QtWidgets import (
 from mural.backend import transitions
 from mural.core import ratings
 from mural.gui import look
+from mural.gui.monitors import MonitorBox
 from mural.gui.transition_picker import TransitionPicker, can_show_transitions
 from mural.gui.wallpaper_card import WallpaperInfo
 from mural.utils.thumbnail_gen import picture_of
@@ -388,7 +389,7 @@ class PlaylistTab(QWidget):
         self._mon_checkboxes.clear()
 
         for mon in self._monitor_names:
-            chk = QCheckBox(mon)
+            chk = MonitorBox(mon)
             chk.toggled.connect(lambda checked, m=mon: self._on_monitor_toggled(m, checked))
             self._mon_layout.addWidget(chk)
             self._mon_checkboxes[mon] = chk

@@ -41,6 +41,8 @@ from mural.core import automation, ratings, wallpapers
 from mural.core.automation import Rule
 from mural.core.library import extra_folders
 from mural.gui import look
+from mural.gui.monitors import MonitorBox, called
+from mural.gui.monitors import layout as layout_of_monitors
 from mural.utils.properties import read_project
 from mural.utils.thumbnail_gen import picture_of
 
@@ -83,7 +85,7 @@ def describe(rule: Rule, playlists: Mapping[str, str], profiles: Mapping[str, st
         "profile": f"load profile “{profiles.get(rule.target, gone)}”",
         "pause": "pause the wallpapers",
     }[rule.then]
-    where = f" on {', '.join(rule.monitors)}" if rule.monitors else ""
+    where = f" on {', '.join(map(called, rule.monitors))}" if rule.monitors else ""
     return f"{when}: {then}{where}"
 
 
@@ -226,7 +228,7 @@ class RuleDialog(QDialog):
         row.setContentsMargins(0, 0, 0, 0)
         chosen = rule.monitors if rule else ()
         # One that isn't connected now stays part of the rule.
-        self.monitors = {m: QCheckBox(m) for m in dict.fromkeys([*monitors, *chosen])}
+        self.monitors = {m: MonitorBox(m) for m in dict.fromkeys([*monitors, *chosen])}
         for name, box in self.monitors.items():
             box.setChecked(not chosen or name in chosen)
             box.toggled.connect(self._check)
@@ -364,6 +366,7 @@ class AutomationBox(QGroupBox):
             self.buttons[text] = button
         row.addStretch()
         layout.addLayout(row)
+        layout_of_monitors().changed.connect(lambda: self.refresh())
         self.refresh()
 
     def set_core(self, core: Any | None) -> None:

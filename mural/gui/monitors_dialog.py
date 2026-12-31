@@ -11,6 +11,8 @@ from collections.abc import Mapping
 
 from PySide6.QtWidgets import QCheckBox, QDialog, QDialogButtonBox, QGridLayout, QLabel, QVBoxLayout, QWidget
 
+from mural.gui.monitors import MonitorBox, called
+
 
 class MonitorsDialog(QDialog):
     """One row for every monitor.
@@ -37,10 +39,10 @@ class MonitorsDialog(QDialog):
         self.shown: dict[str, QCheckBox] = {}
         self.flip: dict[str, QCheckBox] = {}
         for row, (monitor, flip) in enumerate(flipped.items()):
-            box, mirrored = QCheckBox(monitor), QCheckBox("Flip left to right")
+            box, mirrored = MonitorBox(monitor), QCheckBox("Flip left to right")
             box.setChecked(True)
             mirrored.setChecked(flip)
-            mirrored.setAccessibleName(f"Flip left to right on {monitor}")
+            mirrored.setAccessibleName(f"Flip left to right on {called(monitor)}")
             box.toggled.connect(mirrored.setEnabled)
             box.toggled.connect(self._check)
             grid.addWidget(box, row, 0)
@@ -49,7 +51,7 @@ class MonitorsDialog(QDialog):
         grid.setColumnStretch(1, 1)
         layout.addLayout(grid)
 
-        self.same_options = QCheckBox(f"Use the options of {source} on all of them")
+        self.same_options = QCheckBox(f"Use the options of {called(source)} on all of them")
         self.same_options.setToolTip("Otherwise each monitor keeps its own options for this wallpaper")
         layout.addWidget(self.same_options)
 

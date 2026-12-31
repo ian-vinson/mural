@@ -56,12 +56,11 @@ from pathlib import Path
 from collections.abc import Callable
 from typing import Any, ClassVar
 
-from PySide6.QtCore import QEvent, QSignalBlocker, QSize, Qt, QTimer
+from PySide6.QtCore import QEvent, QSize, Qt, QTimer
 from PySide6.QtCore import Signal
 from PySide6.QtGui import QAction, QCursor, QKeySequence, QPixmap
 from PySide6.QtWidgets import (
     QApplication,
-    QComboBox,
     QFrame,
     QHBoxLayout,
     QLabel,
@@ -84,10 +83,12 @@ from PySide6.QtWidgets import (
 from mural.backend import discovery, steam
 from mural.core import options, wallpapers
 from mural.core.library import extra_folders
+from mural.core.monitor_manager import normalize_monitor_name
+from mural.gui import look, monitors, notices
 from mural.gui.fade_overlay import FadeOverlay
 from mural.gui.library_tab import LibraryTab
+from mural.gui.monitors import MonitorCombo, called
 from mural.gui.monitors_dialog import MonitorsDialog
-from mural.gui import look, notices
 from mural.gui.notices import ENGINE_MISSING, EngineNotice
 from mural.gui.options_panel import OptionsPanel, PositionPreview
 from mural.gui.preview_run import PreviewRun
@@ -170,6 +171,7 @@ class _PreviewPanel(QWidget):
         self.setMinimumWidth(look.grown(_PREVIEW_MIN_W))
         self.setMaximumWidth(look.grown(_PREVIEW_MAX_W))
         self._build_ui()
+        self._refresh_monitor_list()
         self._show_empty_state()
 
         self._np_timer = QTimer(self)
@@ -293,13 +295,12 @@ class _PreviewPanel(QWidget):
         # Monitor selector
         monitor_row = QHBoxLayout()
         monitor_row.addWidget(QLabel("Monitor:"))
-        self._monitor_combo = QComboBox()
-        self._monitor_combo.setAccessibleName("Monitor")
+        self._monitor_combo = MonitorCombo()
         self._monitor_combo.setMinimumHeight(28)
         self._monitor_combo.setSizePolicy(
             QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed
         )
-        self._monitor_combo.currentTextChanged.connect(self._on_monitor_changed)
+        self._monitor_combo.chosen.connect(self._on_monitor_changed)
         monitor_row.addWidget(self._monitor_combo, 1)
         self._monitor_res_label = QLabel()
         look.text(self._monitor_res_label, "muted", 11)
@@ -578,48 +579,24 @@ class _PreviewPanel(QWidget):
         ]
 
     def _refresh_monitor_list(self) -> None:
-        """Re-populate the monitor combo from the Core Service."""
-        current = self._monitor_combo.currentText()
-        with QSignalBlocker(self._monitor_combo):
-            self._fill_monitor_list(current)
-        self._refresh_monitor_res()
-        if self._monitor_combo.currentText() != current:
-            self._load_options()
-
-    def _fill_monitor_list(self, current: str) -> None:
-        self._monitor_combo.clear()
-        self._arrange_btn.hide()
-
-        monitors: list[str] = []
+        """Offer the monitors the Core Service knows."""
+        before = self.selected_monitor()
+        known: list[str] = []
         if self._core:
             try:
-                monitors = list(self._core.GetMonitors())
+                known = list(map(str, self._core.GetMonitors()))
             except Exception:
-                pass
+                logger.debug("Could not ask for the monitors", exc_info=True)
+        self._monitor_combo.set_monitors(known)
+        self._arrange_btn.setVisible(len(known) > 1)
+        self._refresh_monitor_res()
+        if self.selected_monitor() != before:
+            self._load_options()
 
-        if not monitors:
-            self._monitor_combo.addItem("(no monitors detected)")
-            return
-
-        for m in monitors:
-            self._monitor_combo.addItem(m)
-        self._arrange_btn.setVisible(len(monitors) > 1)
-
-        # Restore previous selection if still available.
-        idx = self._monitor_combo.findText(current)
-        if idx >= 0:
-            self._monitor_combo.setCurrentIndex(idx)
-
-    def _refresh_monitor_res(self, monitor_name: str | None = None) -> None:
+    def _refresh_monitor_res(self) -> None:
         """Show the pixel resolution of the currently selected monitor."""
-        if monitor_name is None:
-            monitor_name = self._monitor_combo.currentText()
-        for screen in QApplication.instance().screens():
-            if screen.name() == monitor_name:
-                geo = screen.geometry()
-                self._monitor_res_label.setText(f"{geo.width()}×{geo.height()}")
-                return
-        self._monitor_res_label.setText("")
+        rect = monitors.layout().monitors.get(self.selected_monitor())
+        self._monitor_res_label.setText(f"{rect.width()}×{rect.height()}" if rect else "")
 
     # ------------------------------------------------------------------
     # Options
@@ -627,8 +604,11 @@ class _PreviewPanel(QWidget):
 
     def selected_monitor(self) -> str:
         """The monitor chosen here, or an empty text if there is none."""
-        name = self._monitor_combo.currentText()
-        return "" if name.startswith("(") else name
+        return self._monitor_combo.monitor()
+
+    def select_monitor(self, monitor: str) -> None:
+        """Choose *monitor*, if it's connected."""
+        self._monitor_combo.choose(monitor)
 
     def set_engine(self, engine: dict[str, Any]) -> None:
         """Only offer what the engine in use can do."""
@@ -669,7 +649,7 @@ class _PreviewPanel(QWidget):
                 logger.debug("Could not ask for the wallpaper's size", exc_info=True)
         screen = next(
             (s.geometry().size() * s.devicePixelRatio()
-             for s in QApplication.screens() if s.name() == monitor),
+             for s in QApplication.screens() if normalize_monitor_name(s.name()) == monitor),
             QSize(1920, 1080),
         )
         self._position.set_sizes(
@@ -832,26 +812,23 @@ class _PreviewPanel(QWidget):
         several.setEnabled(self._current_info is not None)
         several.triggered.connect(self._on_several_monitors)
         try:
-            used = {m: bool(self._core.GetCurrentWallpaper(m)) for m in self._monitors()}
+            used = {m: bool(self._core.GetCurrentWallpaper(m)) for m in self._monitor_combo.monitors()}
         except Exception:
             logger.warning("Could not ask what the monitors show", exc_info=True)
             return
-        for other in self._monitors():
+        for other in self._monitor_combo.monitors():
             if other == here:
                 continue
             menu.addSeparator()
             for text, able, change in (
-                (f"Copy {here} to {other}", used[here], lambda o=other: self._core.CopyMonitor(here, o)),
-                (f"Copy {other} to {here}", used[other], lambda o=other: self._core.CopyMonitor(o, here)),
-                (f"Swap {here} and {other}", used[here] or used[other],
+                (f"Copy {called(here)} to {called(other)}", used[here], lambda o=other: self._core.CopyMonitor(here, o)),
+                (f"Copy {called(other)} to {called(here)}", used[other], lambda o=other: self._core.CopyMonitor(o, here)),
+                (f"Swap {called(here)} and {called(other)}", used[here] or used[other],
                  lambda o=other: self._core.SwapMonitors(here, o)),
             ):
                 action = menu.addAction(text)
                 action.setEnabled(able)
                 action.triggered.connect(lambda _=False, c=change: self._arrange(c))
-
-    def _monitors(self) -> list[str]:
-        return [self._monitor_combo.itemText(i) for i in range(self._monitor_combo.count())]
 
     def _arrange(self, change: Callable[[], bool]) -> None:
         """Copy or swap, and show the options as they are afterwards."""
@@ -873,7 +850,7 @@ class _PreviewPanel(QWidget):
         by_default = resolve(info.path).display.get("flip-x", False)
         dialog = MonitorsDialog(
             info.name,
-            {m: options.load(info.path, m).display.get("flip-x", by_default) for m in self._monitors()},
+            {m: options.load(info.path, m).display.get("flip-x", by_default) for m in self._monitor_combo.monitors()},
             here, self,
         )
         if dialog.exec() != MonitorsDialog.DialogCode.Accepted:
@@ -1296,18 +1273,18 @@ class MainWindow(QMainWindow):
         if not self._core:
             return
         try:
-            monitors: list[str] = list(self._core.GetMonitors())
+            known = list(map(str, self._core.GetMonitors()))
         except Exception:
             return
-        if monitors:
-            monitor = self._preview.selected_monitor() or monitors[0]
+        if known:
+            monitor = self._preview.selected_monitor() or known[0]
             try:
                 if not self._core.SetWallpaper(monitor, info.path, options.scaling(info.path, monitor)):
                     self._preview.say_not_applied(info.path)
                     return
                 QTimer.singleShot(2500, self._update_status_bar)
                 self.statusBar().showMessage(
-                    f"Applied '{info.name}' to {monitor}", 4000
+                    f"Applied '{info.name}' to {called(monitor)}", 4000
                 )
             except Exception as exc:
                 self.statusBar().showMessage(f"Apply failed: {exc}", 5000)
@@ -1406,12 +1383,12 @@ class MainWindow(QMainWindow):
         if "muted" in status:
             self._settings_tab.show_muted(bool(status["muted"]))
 
-        monitors = list(status.get("monitors", []))
-        if monitors != self._known_monitors:
+        known = list(status.get("monitors", []))
+        if known != self._known_monitors:
             if self._known_monitors is not None:
                 self._preview.refresh_monitors()
                 self._settings_tab.refresh_monitors()
-            self._known_monitors = monitors
+            self._known_monitors = known
 
         problem = str(status.get("problem", ""))
         if problem != self._shown_problem:

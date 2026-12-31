@@ -76,6 +76,8 @@ class WindowSize(QObject):
         return bool(self._window.windowState() & (Qt.WindowState.WindowMaximized | Qt.WindowState.WindowFullScreen))
 
     def eventFilter(self, watched: QObject, event: QEvent) -> bool:  # noqa: N802
+        if "_soon" not in self.__dict__:
+            return False  # Python is taking the window apart
         if event.type() == QEvent.Type.Show and self._new:
             self._new = False
             QTimer.singleShot(200, self, self._fit_where_it_opened)

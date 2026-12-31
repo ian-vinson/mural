@@ -80,6 +80,8 @@ from mural.backend.runner import DECODERS, RENDER_DEBUG_TYPES
 from mural.core import login_screen
 from mural.gui import look
 from mural.gui.automation import AutomationBox, WallpaperChooser, title_of
+from mural.gui.monitors import NAME, MonitorDelegate, called
+from mural.gui.monitors import layout as layout_of_monitors
 from mural.gui.settings_pages import ALSO, SettingsPages
 from mural.gui.transition_picker import TransitionPicker, can_show_transitions
 from mural.gui.workers import Worker
@@ -445,7 +447,9 @@ class SettingsTab(QWidget):
         self._monitor_table.setHorizontalHeaderLabels(["Output", "Current Wallpaper", "Enabled", "Playlist"])
         self._monitor_table.horizontalHeader().setStretchLastSection(False)
         self._monitor_table.horizontalHeader().setMinimumSectionSize(70)
-        self._monitor_table.setColumnWidth(0, 110)
+        self._monitor_table.setColumnWidth(0, look.grown(170))
+        self._monitor_table.setItemDelegateForColumn(0, MonitorDelegate(self._monitor_table))
+        layout_of_monitors().changed.connect(self._name_monitors)
         self._monitor_table.setColumnWidth(1, 280)
         self._monitor_table.setColumnWidth(2, 70)
         self._monitor_table.setColumnWidth(3, 150)
@@ -522,6 +526,14 @@ class SettingsTab(QWidget):
                 self._status_label.setText(f"Could not look for monitors: {exc}")
         self._refresh_monitors()
 
+    def _name_monitors(self) -> None:
+        """Say where the monitors are now. Changes that aren't saved yet stay."""
+        for row in range(self._monitor_table.rowCount()):
+            item = self._monitor_table.item(row, 0)
+            if item is not None and item.data(NAME):
+                item.setText(called(item.data(NAME)))
+        self._monitor_table.viewport().update()
+
     def _refresh_monitors(self) -> None:
         """Query the Core Service for monitor list and populate the table."""
         self._monitor_table.setRowCount(0)
@@ -558,7 +570,9 @@ class SettingsTab(QWidget):
             self._monitor_table.insertRow(row)
 
             # Output name
-            self._monitor_table.setItem(row, 0, QTableWidgetItem(name))
+            item = QTableWidgetItem(called(name))
+            item.setData(NAME, name)
+            self._monitor_table.setItem(row, 0, item)
 
             # Current wallpaper
             wallpaper = ""
@@ -576,7 +590,7 @@ class SettingsTab(QWidget):
             chk = QCheckBox()
             chk.setChecked(enabled)
             chk.setProperty("monitorName", name)
-            chk.setAccessibleName(f"{name} enabled")
+            chk.setAccessibleName(f"{called(name)} enabled")
             chk_widget = QWidget()
             chk_layout = QHBoxLayout(chk_widget)
             chk_layout.addWidget(chk)
@@ -595,7 +609,7 @@ class SettingsTab(QWidget):
                     combo.setCurrentIndex(idx)
                     break
             combo.setProperty("monitorName", name)
-            combo.setAccessibleName(f"Playlist on {name}")
+            combo.setAccessibleName(f"Playlist on {called(name)}")
             combo.currentIndexChanged.connect(
                 lambda _idx, m=name, cb=combo: self._on_monitor_playlist_changed(m, cb)
             )

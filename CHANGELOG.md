@@ -46,6 +46,7 @@ All notable changes to Mural are documented here.
   are marked until you select them, and a line says so if a filter or age rating hides them.
 - Fixed: refreshing the library built all of it again and lost the place and the selection.
 - The window opens large enough for six wallpapers in a row, but never larger than the screen, and remembers its size.
+- Next to a monitor's name stands where it is: Top, Bottom, Left, Right or a combination, wherever you choose one.
 - Fixed: playlists, automation, the schedule and KDE Activities showed wallpapers whose age rating is hidden.
 - Moving between wallpapers with the arrow keys; Enter shows one, Space selects it.
 - The window tells in words whether wallpapers are running, stopped or paused.
