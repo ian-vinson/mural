@@ -40,6 +40,7 @@ from PySide6.QtWidgets import (
 )
 
 from mural.backend import transitions
+from mural.core import ratings
 from mural.gui import look
 from mural.gui.transition_picker import TransitionPicker, can_show_transitions
 from mural.gui.wallpaper_card import WallpaperInfo
@@ -456,6 +457,19 @@ class PlaylistTab(QWidget):
         if icon:
             item.setIcon(icon)
         self._wp_list.addItem(item)
+        self._show_rating(item)
+
+    def _show_rating(self, item: QListWidgetItem) -> None:
+        """Say if the playlist leaves this wallpaper out."""
+        path = item.data(Qt.ItemDataRole.UserRole)
+        known = ratings.current()
+        skipped = f"  (skipped, rated {known.of(path).name})" if known.hides(path) else ""
+        item.setText(Path(path).name + skipped)
+
+    def show_ratings(self) -> None:
+        """Look at the age ratings again."""
+        for row in range(self._wp_list.count()):
+            self._show_rating(self._wp_list.item(row))
 
     def _update_wp_status(self, pl: dict) -> None:
         paths = pl.get("wallpaper_paths", [])

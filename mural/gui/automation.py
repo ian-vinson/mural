@@ -37,9 +37,9 @@ from PySide6.QtWidgets import (
 
 from mural.backend import steam
 from mural.config import DOWNLOAD_DIR
-from mural.core import automation, wallpapers
+from mural.core import automation, ratings, wallpapers
 from mural.core.automation import Rule
-from mural.core.library import LibraryState, extra_folders
+from mural.core.library import extra_folders
 from mural.gui import look
 from mural.utils.properties import read_project
 
@@ -85,8 +85,10 @@ def describe(rule: Rule, playlists: Mapping[str, str], profiles: Mapping[str, st
         "weekday": "On " + ", ".join(calendar.day_abbr[day] for day in rule.days),
     }[rule.when]
     gone = "(deleted)"
+    hidden = rule.then == "wallpaper" and ratings.current().hides(rule.target)
+    rated = f" (skipped, rated {ratings.current().of(rule.target).name})" if hidden else ""
     then = {
-        "wallpaper": f"show “{title_of(rule.target)}”" if Path(rule.target).exists() else f"show {gone}",
+        "wallpaper": f"show “{title_of(rule.target)}”{rated}" if Path(rule.target).exists() else f"show {gone}",
         "playlist": f"show playlist “{playlists.get(rule.target, gone)}”",
         "profile": f"load profile “{profiles.get(rule.target, gone)}”",
         "pause": "pause the wallpapers",
@@ -129,11 +131,11 @@ class WallpaperChooser(QDialog):
         self._show()
 
     def _fill(self) -> None:
-        library = LibraryState()
+        known = ratings.current()
         found = [
             (title_of(str(path)), path)
-            for path in wallpapers.installed([*steam.workshop_folders(), DOWNLOAD_DIR, *extra_folders(library)])
-            if not library.hidden_ratings or wallpapers.rating_of(path) not in library.hidden_ratings
+            for path in wallpapers.installed([*steam.workshop_folders(), DOWNLOAD_DIR, *extra_folders(known.library)])
+            if not known.hides(path)
         ]
         for title, path in sorted(found, key=lambda entry: entry[0].casefold()):
             item = QListWidgetItem(title)

@@ -17,6 +17,7 @@ import json
 import logging
 import random
 import uuid
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -25,6 +26,12 @@ from mural.backend import transitions
 logger = logging.getLogger(__name__)
 
 PLAYLISTS_FILE = Path("~/.config/mural/playlists.json").expanduser()
+
+Hidden = Callable[[str], bool]
+
+
+def _nothing(_path: str) -> bool:
+    return False
 
 
 @dataclass
@@ -109,17 +116,17 @@ class Playlist:
         elif len(self.item_durations) > n:
             self.item_durations = self.item_durations[:n]
 
-    def next_item(self) -> tuple[str | None, int]:
+    def next_item(self, hidden: Hidden = _nothing) -> tuple[str | None, int]:
         """Advance and return ``(path, duration_minutes)``.
 
         ``duration_minutes`` is the per-item override (0 = use playlist/global default).
-        Filters paths that no longer exist on disk.
+        Leaves out what no longer exists on disk, and what is *hidden*.
         """
         self._sync_durations()
         valid = [
             (p, self.item_durations[i])
             for i, p in enumerate(self.wallpaper_paths)
-            if Path(p).exists()
+            if Path(p).exists() and not hidden(p)
         ]
         if not valid:
             return None, 0
@@ -128,9 +135,9 @@ class Playlist:
         self.current_index = (self.current_index + 1) % len(valid)
         return valid[self.current_index]
 
-    def current_wallpaper(self) -> str | None:
+    def current_wallpaper(self, hidden: Hidden = _nothing) -> str | None:
         """The wallpaper shown last, or at first, without going on."""
-        valid = [p for p in self.wallpaper_paths if Path(p).exists()]
+        valid = [p for p in self.wallpaper_paths if Path(p).exists() and not hidden(p)]
         return valid[self.current_index % len(valid)] if valid else None
 
     def next_wallpaper(self) -> str | None:

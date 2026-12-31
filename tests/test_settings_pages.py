@@ -28,7 +28,7 @@ OTHER = {
     "pause_on_battery": False, "fullscreen_pause_only_active": True, "fullscreen_ignore_appids": ["570", "mpv"],
     "disable_mouse": True, "disable_parallax": True, "disable_particles": True, "screen_span": True,
     "clamping": "repeat", "render_debug": True, "render_debug_type": "base-only", "antialiasing": "x4",
-    "texture_resolution": "half", "post_processing": "disabled", "reflections": "off", "autostart": False,
+    "texture_resolution": "half", "post_processing": "disabled", "reflections": "off", "autostart": False, "steam_ratings": False,
     "playlist_interval_minutes": 7, "pywal_source": "last", "show_now_playing": False, "mpris_to_wallpaper": True,
     "matugen_sync": True, "hyprland_sync": True, "openrgb_sync": True, "openrgb_color_source": "average", "screensaver_enabled": True,
     "screensaver_timeout_minutes": 9, "auto_sddm_update": True, "plasma_desktop_integration": False,
@@ -185,7 +185,7 @@ def test_muting_elsewhere_is_no_unsaved_change(make):
 @pytest.mark.parametrize(("typed", "page"), [
     ("volume", "General"), ("VRAM", "Pausing"), ("anti", "Picture and Speed"), ("nice", "Picture and Speed"),
     ("rotate", "Changing Wallpapers"), ("rgb", "Colours and Lights"), ("sddm", "Desktop"), ("clamp", "Advanced"),
-    ("parallax", "Picture and Speed"), ("autostart", "General"),
+    ("parallax", "Picture and Speed"), ("age rating", "General"), ("privacy", "General"), ("autostart", "General"),
 ])
 def test_search(make, typed, page):
     pages = make()._pages

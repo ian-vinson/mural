@@ -49,7 +49,7 @@ from PySide6.QtGui import (
 from PySide6.QtWidgets import QMenu, QScrollArea, QSizePolicy, QWidget
 
 from mural.core import options
-from mural.core.library import UNRATED
+from mural.core.library import RATINGS, UNRATED
 from mural.gui import look
 from mural.utils.properties import has_properties
 from mural.utils.workshop import workshop_id
@@ -102,6 +102,7 @@ class WallpaperInfo:
         source: ``"local"`` or ``"platform"``.
         description: Long-form description from project.json, or ``""``.
         rating: Age rating, one of :data:`mural.core.library.RATINGS`.
+        rating_source: Where that comes from, in words.
     """
 
     name: str
@@ -116,6 +117,7 @@ class WallpaperInfo:
     source: str = "local"
     description: str = ""
     rating: str = UNRATED
+    rating_source: str = ""
     aspect_mismatch: bool = False
     compatibility_warning: str = ""
 
@@ -248,6 +250,10 @@ class WallpaperCard(QWidget):
     favourite_changed: ClassVar[Signal] = Signal(WallpaperInfo, bool)
     # Emitted to show the wallpaper's page in the Steam Workshop.
     workshop_requested: ClassVar[Signal] = Signal(WallpaperInfo)
+    # Emitted to select several: this one too or not any more, or with True everything up to it.
+    mark_requested: ClassVar[Signal] = Signal(WallpaperInfo, bool)
+    # Emitted to give this wallpaper, or all selected ones, an age rating; an empty one takes it back.
+    rating_requested: ClassVar[Signal] = Signal(WallpaperInfo, str)
 
     def __init__(
         self,
@@ -266,6 +272,7 @@ class WallpaperCard(QWidget):
         self._thumbnail = thumbnail
         self._hovered = False
         self._selected = False
+        self._together = 1
         self._keyboard_here = False
         self.keys: CardKeys | None = None
         self._has_props = self._check_has_props()
@@ -291,12 +298,14 @@ class WallpaperCard(QWidget):
         """The wallpaper metadata this card represents."""
         return self._info
 
-    def set_selected(self, selected: bool) -> None:
+    def set_selected(self, selected: bool, together: int = 1) -> None:
         """Mark this card as selected (draws a highlight border).
 
         Args:
             selected: ``True`` to show the selection border.
+            together: How many cards are selected.
         """
+        self._together = together if selected else 1
         if self._selected != selected:
             self._selected = selected
             self.update()
@@ -531,6 +540,8 @@ class WallpaperCard(QWidget):
         if event.key() in (Qt.Key.Key_Return, Qt.Key.Key_Enter):
             self.selected.emit(self._info)
             self.apply_requested.emit(self._info)
+        elif event.key() == Qt.Key.Key_Space and event.modifiers() & Qt.KeyboardModifier.ControlModifier:
+            self.mark_requested.emit(self._info, False)
         elif event.key() == Qt.Key.Key_Space:
             self.selected.emit(self._info)
         elif not (self.keys and self.keys.move(self, event.key())):
@@ -559,7 +570,10 @@ class WallpaperCard(QWidget):
             if self._on_star(event):
                 self._toggle_favourite()
                 return
-            self.selected.emit(self._info)
+            if event.modifiers() & (Qt.KeyboardModifier.ControlModifier | Qt.KeyboardModifier.ShiftModifier):
+                self.mark_requested.emit(self._info, bool(event.modifiers() & Qt.KeyboardModifier.ShiftModifier))
+            else:
+                self.selected.emit(self._info)
         super().mousePressEvent(event)
 
     def mouseDoubleClickEvent(self, event) -> None:  # type: ignore[override]
@@ -604,6 +618,22 @@ class WallpaperCard(QWidget):
             menu.addAction("Show in Steam Workshop").triggered.connect(
                 lambda: self.workshop_requested.emit(self._info)
             )
+        if self._favourite is not None:
+            self._add_rating_menu(menu)
+
+    def _add_rating_menu(self, menu: QMenu) -> None:
+        several = f" of {self._together} Wallpapers" if self._together > 1 else ""
+        ratings = menu.addMenu(f"Set Age Rating{several}")
+        for name in RATINGS:
+            if name != UNRATED:
+                action = ratings.addAction(name)
+                action.setCheckable(True)
+                action.setChecked(self._together == 1 and self._info.rating == name)
+                action.triggered.connect(lambda _=False, r=name: self.rating_requested.emit(self._info, r))
+        ratings.addSeparator()
+        ratings.addAction("As Given by the Author").triggered.connect(
+            lambda: self.rating_requested.emit(self._info, "")
+        )
 
     # ------------------------------------------------------------------
     # Thumbnail loading

@@ -62,6 +62,8 @@ _DEFAULTS: dict[str, Any] = {
     "hide_desktop_icons": False,
     # Library
     "extra_library_dirs": [],
+    # Ask Steam for age ratings, see core/ratings.py
+    "steam_ratings": True,
     # Platform
     "platform_api_url": "https://api.mural.app/v1",
     "platform_page_size": 24,

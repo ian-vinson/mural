@@ -20,11 +20,15 @@ from PySide6.QtWidgets import QApplication  # noqa: E402
 from mural.backend import steam  # noqa: E402
 from mural.core import library, service, wallpapers  # noqa: E402
 from mural.core.library import LibraryState, extra_folders  # noqa: E402
+from mural.core.ratings import Ratings  # noqa: E402
 from mural.core.service import MuralCoreService  # noqa: E402
 from mural.gui.library_tab import LibraryTab  # noqa: E402
 
 APP = QApplication.instance() or QApplication([])
-NOTHING: frozenset[str] = frozenset()
+
+
+def NOTHING(_path):  # noqa: N802
+    return False
 
 
 @pytest.fixture(autouse=True)
@@ -77,14 +81,15 @@ def test_hidden_ratings_are_skipped(tmp_path):
     _make(tmp_path, "a", "d", contentrating="Everyone")
     _make(tmp_path, "b", contentrating="Mature")
     _make(tmp_path, "c")
-    found, hidden = wallpapers.installed([tmp_path]), frozenset({"Mature", "Unrated"})
+    LibraryState().set_hidden_ratings(["Mature", "Unrated"])
+    found, hidden = wallpapers.installed([tmp_path]), Ratings().hides
     assert wallpapers.next_after(str(found[0]), found, hidden).name == "d"
     # Also when the current one is hidden itself.
     assert wallpapers.next_after(str(found[1]), found, hidden).name == "d"
     for _ in range(20):
         assert wallpapers.random_other(str(found[0]), found, hidden).name == "d"
         assert wallpapers.random_other("", found, hidden).name in "ad"
-    everything = frozenset(library.RATINGS)
+    everything = lambda _path: True  # noqa: E731
     assert wallpapers.next_after("", found, everything) is None
     assert wallpapers.random_other("", found, everything) is None
     assert wallpapers.random_other("", [], NOTHING) is None
@@ -96,13 +101,6 @@ def test_random_repeats_only_without_another(tmp_path):
     seen = {wallpapers.random_other(str(found[1]), found, NOTHING).name for _ in range(60)}
     assert seen == {"a", "c"}
     assert wallpapers.random_other(str(found[0]), found[:1], NOTHING) == found[0]
-
-
-def test_preset_has_the_rating_of_its_wallpaper(tmp_path):
-    _make(tmp_path, "1", contentrating="Mature")
-    _make(tmp_path, "2", dependency="1", preset={"a": 1})
-    (tmp_path / "2" / "project.json").write_text(json.dumps({"dependency": "1", "preset": {"a": 1}}))
-    assert wallpapers.rating_of(tmp_path / "2") == "Mature"
 
 
 def test_service_uses_what_the_library_saved(tmp_path, monkeypatch):

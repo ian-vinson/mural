@@ -59,7 +59,7 @@ from mural.backend import quality, steam, transitions
 from mural.backend.discovery import DiscoveryResult, discover, find_lwe_binary
 from mural.backend.runner import RUNTIME_DIR, BackendRunner, WallpaperAssignment
 from mural.config import config as _cfg, DOWNLOAD_DIR
-from mural.core import automation, login_screen, shortcuts, wallpapers
+from mural.core import automation, login_screen, ratings, shortcuts, wallpapers
 from mural.core.automation import Rule, RuleStore, Watch
 from mural.core.theming import Theming
 from mural.core.library import LibraryState, extra_folders
@@ -78,6 +78,8 @@ DBUS_OBJECT_PATH = "/com/mural/Core"
 # How often to look for monitors while the engine should run but doesn't.
 _MONITOR_RETRY_SECONDS = 5
 _AUTOMATION_SECONDS = 3
+# How often to look for wallpapers Steam wasn't asked about lately.
+_RATINGS_SECONDS = 3600
 
 
 # ---------------------------------------------------------------------------
@@ -456,6 +458,8 @@ class MuralCoreService(IMuralCore):
         self._start_schedule_timer()
         self._mpris_timer_id = GLib.timeout_add_seconds(5, self._on_mpris_tick)
         self._subscribe_system_signals()
+        GLib.timeout_add_seconds(30, self._refresh_ratings, False)
+        GLib.timeout_add_seconds(_RATINGS_SECONDS, self._refresh_ratings, True)
 
     def shutdown(self) -> None:
         """Stop all timers and the lwe subprocess."""
@@ -718,15 +722,26 @@ class MuralCoreService(IMuralCore):
     def RandomWallpaper(self) -> bool:  # type: ignore[override]
         return self._change_to(wallpapers.random_other)
 
-    def _change_to(self, choose: Callable[[str, list[Path], frozenset[str]], Path | None]) -> bool:
+    def _refresh_ratings(self, again: bool) -> bool:
+        """Learn the age ratings of new wallpapers also while the app is closed."""
+        def _ask() -> None:
+            try:
+                ratings.refresh(wallpapers.installed(self._library_folders(LibraryState())))
+            except Exception:
+                logger.exception("Can't refresh the age ratings")
+
+        if _cfg.get("steam_ratings", True):
+            threading.Thread(target=_ask, daemon=True, name="age-ratings").start()
+        return again
+
+    def _change_to(self, choose: Callable[[str, list[Path], wallpapers.Hidden], Path | None]) -> bool:
         """Show the wallpaper *choose* picks on all monitors."""
         monitors = self.GetMonitors()
         if not monitors:
             return False
-        # Read again each time: the library window changes the file.
-        library = LibraryState()
-        found = wallpapers.installed(self._library_folders(library))
-        pick = choose(self.GetCurrentWallpaper(monitors[0]), found, library.hidden_ratings)
+        known = ratings.current()
+        found = wallpapers.installed(self._library_folders(known.library))
+        pick = choose(self.GetCurrentWallpaper(monitors[0]), found, known.hides)
         if pick is None:
             return False
         ok = False
@@ -1323,8 +1338,8 @@ class MuralCoreService(IMuralCore):
         _cfg.load()
         wallpapers: dict = dict(_cfg.get("activity_wallpapers", {}))
         path = wallpapers.get(activity_id, "")
-        if not path or not Path(path).exists():
-            logger.debug("Activity %s: no wallpaper configured or file missing", activity_id)
+        if not path or not Path(path).exists() or ratings.current().hides(path):
+            logger.debug("Activity %s: no wallpaper configured, file missing or hidden", activity_id)
             return
         monitors = self.GetMonitors()
         for monitor in monitors:
@@ -1643,7 +1658,7 @@ class MuralCoreService(IMuralCore):
             return
 
         self._schedule_last_slot = slot_name
-        if path and Path(path).exists():
+        if path and Path(path).exists() and not ratings.current().hides(path):
             monitors = self.GetMonitors()
             for monitor in monitors:
                 self._monitor_manager.assign_wallpaper(monitor, path)
@@ -1751,11 +1766,12 @@ class MuralCoreService(IMuralCore):
         """Show what the active rules want instead of the saved wallpapers."""
         shown: dict[str, str] = {}
         taken: set[str] = set()
+        hidden = ratings.current().hides
         for rule in self._active_rules:
             if rule.then == "pause":
                 continue
             for monitor, path in self._wanted_by(rule).items():
-                if monitor in taken or not Path(path).exists():
+                if monitor in taken or not Path(path).exists() or hidden(path):
                     continue
                 taken.add(monitor)
                 if (rule.id, monitor) not in self._released:
@@ -1777,9 +1793,9 @@ class MuralCoreService(IMuralCore):
     def _begin_playlist(self, playlist_id: str) -> str:
         """The wallpaper a playlist shows at first; its time starts now."""
         playlist = self._playlists.get(playlist_id)
-        path = playlist.current_wallpaper() if playlist else None
+        path = playlist.current_wallpaper(ratings.current().hides) if playlist else None
         if not path:
-            logger.warning("Automation: playlist %s is gone or empty", playlist_id)
+            logger.warning("Automation: playlist %s is gone, empty or hidden", playlist_id)
             return ""
         self._playlist_last_tick[playlist_id] = time.time()
         return path
@@ -1794,7 +1810,8 @@ class MuralCoreService(IMuralCore):
         # The first in the list counts most, so it comes last.
         for rule in reversed(due):
             logger.info("Rule for %s → %s", rule.when, rule.then)
-            wanted = {m: p for m, p in self._wanted_by(rule).items() if Path(p).exists()}
+            hidden = ratings.current().hides
+            wanted = {m: p for m, p in self._wanted_by(rule).items() if Path(p).exists() and not hidden(p)}
             # Another playlist would soon change it again.
             for playlist in self._playlists.all():
                 playlist.monitor_assignments = [
@@ -1873,9 +1890,9 @@ class MuralCoreService(IMuralCore):
                 continue
 
             # Time to advance this playlist.
-            wp_path, item_dur = pl.next_item()
+            wp_path, item_dur = pl.next_item(ratings.current().hides)
             if wp_path is None:
-                logger.warning("Playlist %r: no valid wallpapers on disk", pl.name)
+                logger.warning("Playlist %r: no wallpaper that exists and isn't hidden", pl.name)
                 continue
 
             self._playlist_last_tick[pl.id] = now

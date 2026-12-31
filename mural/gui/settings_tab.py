@@ -156,6 +156,7 @@ _DEFAULT_SETTINGS: dict[str, Any] = {
     "render_debug_type": "full",
     **quality.DEFAULTS,
     "autostart": True,
+    "steam_ratings": True,
     "playlist_interval_minutes": 0,
     "monitor_assignments": {},
     "pywal_source": "disabled",
@@ -204,7 +205,8 @@ DESKTOP = "Desktop"
 ADVANCED = "Advanced"
 
 _ON_PAGE: dict[str, tuple[str, ...]] = {
-    GENERAL: ("autostart", "mute_audio", "volume", "no_automute", "no_audio_processing", "fps_limit"),
+    GENERAL: ("autostart", "mute_audio", "volume", "no_automute", "no_audio_processing", "fps_limit",
+              "steam_ratings"),
     MONITORS: ("screen_span", "monitor_assignments"),
     PAUSING: (
         "pause_on_battery", "on_display_sleep", "on_app_fullscreen", "fullscreen_pause",
@@ -407,7 +409,8 @@ class SettingsTab(QWidget):
         self._dev_section.hide()
         self._pages = SettingsPages()
         for name, groups in (
-            (GENERAL, (self._build_autostart_section(), self._build_sound_section(), self._build_frame_rate_section())),
+            (GENERAL, (self._build_autostart_section(), self._build_sound_section(), self._build_frame_rate_section(),
+                       self._build_ratings_section())),
             (MONITORS, (self._build_monitors_section(), self._build_profiles_section())),
             (PAUSING, (self._build_power_section(), self._build_other_apps_section(),
                        self._build_app_rules_section(), self._build_memory_section())),
@@ -2074,6 +2077,21 @@ class SettingsTab(QWidget):
         self._refresh_service_status()
         return box
 
+    def _build_ratings_section(self) -> QGroupBox:
+        box = QGroupBox("Age Ratings")
+        layout = QVBoxLayout(box)
+        self._steam_ratings_chk = QCheckBox("Ask Steam for the age ratings of Workshop wallpapers")
+        self._steam_ratings_chk.setProperty(ALSO, "mature questionable everyone privacy internet online nsfw")
+        layout.addWidget(self._steam_ratings_chk)
+        layout.addWidget(_note(
+            "Some authors give a wallpaper a stricter rating on Steam than in the wallpaper itself. Mural uses the "
+            "stricter one, unless you chose a rating yourself.\n"
+            "Mural sends Steam the Workshop numbers of your wallpapers, about once a week, and nothing about you or "
+            "your account. Like every website, Steam sees your internet address. If this is off, nothing is sent; "
+            "answers that are already saved are still used."
+        ))
+        return box
+
     # ------------------------------------------------------------------
     # Keyboard Shortcuts section
     # ------------------------------------------------------------------
@@ -2250,6 +2268,7 @@ class SettingsTab(QWidget):
         if ri >= 0:
             self._render_debug_type_combo.setCurrentIndex(ri)
         self._autostart_chk.setChecked(s.get("autostart", True))
+        self._steam_ratings_chk.setChecked(s.get("steam_ratings", True))
         self._playlist_spin.setValue(s.get("playlist_interval_minutes", 0))
         pywal_source = s.get("pywal_source", "disabled")
         idx = self._pywal_source_combo.findData(pywal_source)
@@ -2380,6 +2399,7 @@ class SettingsTab(QWidget):
             "render_debug_type": self._render_debug_type_combo.currentText(),
             **self._chosen_quality(),
             "autostart": self._autostart_chk.isChecked(),
+            "steam_ratings": self._steam_ratings_chk.isChecked(),
             "playlist_interval_minutes": self._playlist_spin.value(),
             "monitor_assignments": self._collect_monitor_assignments(),
             "pywal_source": self._pywal_source_combo.currentData(),

@@ -3,12 +3,14 @@
 # Mural — Animated Wallpaper Platform for Linux
 # GPL v3 — see LICENSE
 
-"""What Mural remembers about the library: favourites, folders, and age ratings not to show.
+"""What Mural remembers about the library: favourites, folders, and age ratings.
 
 ``~/.config/mural/library.json``::
 
     {"version": 1, "favourites": ["/real/path", ...], "hidden_ratings": ["Mature"],
-     "folders": ["/chosen/path", ...]}
+     "folders": ["/chosen/path", ...], "ratings": {"/real/path": "Mature", ...}}
+
+``ratings`` are those somebody chose. All others come from :mod:`mural.core.ratings`.
 """
 
 from __future__ import annotations
@@ -50,6 +52,7 @@ class LibraryState:
         self._favourites: set[str] = set()
         self._hidden: set[str] = set()
         self._folders: list[str] = []
+        self._ratings: dict[str, str] = {}
         self._rest: dict[str, Any] = {}
         self._readable = True
         self._load()
@@ -69,6 +72,8 @@ class LibraryState:
         self._favourites = {p for p in _list(data.get("favourites")) if isinstance(p, str)}
         self._hidden = {r for r in _list(data.get("hidden_ratings")) if r in RATINGS}
         self._folders = [f for f in _list(data.get("folders")) if isinstance(f, str) and f]
+        ratings = data.get("ratings")
+        self._ratings = {p: r for p, r in ratings.items() if r in RATINGS} if isinstance(ratings, dict) else {}
         self._rest = data
 
     def _save(self) -> None:
@@ -84,6 +89,7 @@ class LibraryState:
             "favourites": sorted(self._favourites),
             "hidden_ratings": [r for r in RATINGS if r in self._hidden],
             "folders": self._folders,
+            "ratings": dict(sorted(self._ratings.items())),
         }
         handle, name = tempfile.mkstemp(dir=LIBRARY_FILE.parent, prefix=LIBRARY_FILE.name)
         try:
@@ -120,6 +126,24 @@ class LibraryState:
             self._save()
         except OSError:
             self._hidden = before
+            raise
+
+    def rating(self, wallpaper: str) -> str:
+        """The age rating somebody chose for *wallpaper*, or an empty text."""
+        return self._ratings.get(_key(wallpaper), "") if self._ratings else ""
+
+    def set_ratings(self, wallpapers: Iterable[str], rating: str) -> None:
+        """Choose *rating* for all *wallpapers*; an empty text takes the choice back."""
+        before = dict(self._ratings)
+        for key in map(_key, wallpapers):
+            if rating:
+                self._ratings[key] = rating
+            else:
+                self._ratings.pop(key, None)
+        try:
+            self._save()
+        except OSError:
+            self._ratings = before
             raise
 
     @property

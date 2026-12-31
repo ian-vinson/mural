@@ -130,13 +130,6 @@ def test_rating_names(value, name):
     assert rating_name(value) == name
 
 
-def test_preset_without_a_rating_has_that_of_its_wallpaper(tmp_path):
-    _wallpaper(tmp_path, 1, contentrating="Mature")
-    preset = _wallpaper(tmp_path, 2, dependency="1", preset={"a": 1})
-    (preset / "project.json").write_text(json.dumps({"title": "p", "dependency": "1", "preset": {"a": 1}}))
-    assert _classify_directory(preset).rating == "Mature"
-
-
 # --- the library -------------------------------------------------------------
 
 

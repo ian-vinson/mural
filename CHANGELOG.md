@@ -35,6 +35,10 @@ All notable changes to Mural are documented here.
   the memory.
 - "Next Wallpaper", "Close Mural" (the wallpapers keep running) and "Stop Wallpapers and Quit" in the menus of the
   window and the tray icon. Before, File > Quit only hid the window.
+- Age ratings also come from Steam, and the stricter of the author's two ratings counts. "Set Age Rating" in the
+  right-click menu chooses one yourself, also for several wallpapers (Ctrl+click, Shift+click or Ctrl+A). The details
+  say where a rating comes from. Settings can turn off asking Steam.
+- Fixed: playlists, automation, the schedule and KDE Activities showed wallpapers whose age rating is hidden.
 - Moving between wallpapers with the arrow keys; Enter shows one, Space selects it.
 - The window tells in words whether wallpapers are running, stopped or paused.
 - Fixed: on a light desktop, parts of the window were dark and some texts nearly invisible. Colours now follow the

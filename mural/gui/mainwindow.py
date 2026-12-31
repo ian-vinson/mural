@@ -352,7 +352,7 @@ class _PreviewPanel(QWidget):
         _set_meta(self._author_label, "Author:", info.author or "—")
         _set_meta(self._res_label, "Resolution:", info.resolution or "—")
         _set_meta(self._size_label, "Size:", _fmt_size(info.file_size) if info.file_size else "—")
-        _set_meta(self._rating_label, "Age rating:", "" if info.source == "platform" else info.rating)
+        _set_meta(self._rating_label, "Age rating:", "" if info.source == "platform" else _rating_text(info))
         _set_meta(self._tags_label, "Tags:", ", ".join(info.tags) if info.tags else "—")
         desc = info.description
         if len(desc) > 280:
@@ -381,6 +381,12 @@ class _PreviewPanel(QWidget):
             self._start_palette_extraction(info.thumbnail_path)
 
         self._load_options()
+
+    def refresh_rating(self) -> None:
+        """Show the age rating of the current wallpaper as it is now."""
+        info = self._current_info
+        if info is not None and info.source != "platform":
+            _set_meta(self._rating_label, "Age rating:", _rating_text(info))
 
     def refresh_monitors(self) -> None:
         """Re-query the Core Service for the current monitor list."""
@@ -915,6 +921,10 @@ def _meta_row(key: str, value: str) -> QLabel:
     return lbl
 
 
+def _rating_text(info: WallpaperInfo) -> str:
+    return f"{info.rating} ({info.rating_source})" if info.rating_source else info.rating
+
+
 def _set_meta(label: QLabel, key: str, value: str) -> None:
     if value:
         label.setText(f"<b>{key}</b> {value}")
@@ -1174,6 +1184,8 @@ class MainWindow(QMainWindow):
 
         # Both content tabs feed the same preview panel.
         self._library_tab.wallpaper_selected.connect(self._preview.show_wallpaper)
+        self._library_tab.ratings_changed.connect(self._preview.refresh_rating)
+        self._library_tab.ratings_changed.connect(self._playlist_tab.show_ratings)
         self._library_tab.wallpaper_apply_requested.connect(self._on_quick_apply)
         self._platform_tab.wallpaper_selected.connect(self._preview.show_wallpaper)
         self._platform_tab.wallpaper_apply_requested.connect(self._on_quick_apply)
@@ -1324,6 +1336,7 @@ class MainWindow(QMainWindow):
 
     def _on_settings_saved(self, settings: dict) -> None:
         """Propagate relevant settings changes to the Core Service."""
+        self._library_tab.ask_steam_for_ratings()
         self._preview.refresh_monitors()
         self._update_status_bar()
 

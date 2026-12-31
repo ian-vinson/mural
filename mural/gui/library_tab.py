@@ -36,7 +36,7 @@ from pathlib import Path
 from typing import ClassVar
 
 from PySide6.QtCore import QEvent, Qt, QTimer, Signal
-from PySide6.QtGui import QPixmap
+from PySide6.QtGui import QKeySequence, QPixmap
 from PySide6.QtWidgets import (
     QCheckBox,
     QFileDialog,
@@ -59,7 +59,9 @@ from PySide6.QtWidgets import (
 from shiboken6 import isValid
 
 from mural.backend import steam
-from mural.core.library import RATINGS, UNRATED, LibraryState, extra_folders, rating_name
+from mural.config import config
+from mural.core import ratings
+from mural.core.library import RATINGS, LibraryState, extra_folders
 from mural.gui import look
 from mural.gui.notices import EmptyLibrary
 from mural.gui.wallpaper_card import CardKeys, WallpaperCard, WallpaperInfo, card_height
@@ -249,8 +251,6 @@ def _classify_directory(path: Path) -> WallpaperInfo | None:
             of = _parse_project_json(base / "project.json")
             meta["type"] = of["type"]
             meta["resolution"] = meta["resolution"] or of["resolution"]
-            if meta["rating"] == UNRATED:
-                meta["rating"] = of["rating"]
         pkg_ver = _get_pkg_version(base)
         return WallpaperInfo(
             name=meta["name"] or path.name,
@@ -261,7 +261,6 @@ def _classify_directory(path: Path) -> WallpaperInfo | None:
             author=meta["author"],
             tags=meta["tags"],
             description=meta["description"],
-            rating=meta["rating"],
             file_size=_dir_size(path),
             source="local",
             aspect_mismatch=_check_aspect_mismatch(meta["resolution"]),
@@ -288,12 +287,11 @@ def _parse_project_json(json_path: Path) -> dict:
     """Extract metadata from a Wallpaper Engine project.json.
 
     Returns a dict with keys: name, type, resolution, author, tags,
-    description, preview, rating.  All values default to safe empty values on error.
+    description, preview.  All values default to safe empty values on error.
     """
     empty: dict = {
         "name": "", "type": "scene", "resolution": "",
         "author": "", "tags": [], "description": "", "preview": "",
-        "rating": UNRATED,
     }
     try:
         data: dict = json.loads(json_path.read_text(encoding="utf-8", errors="replace"))
@@ -321,7 +319,6 @@ def _parse_project_json(json_path: Path) -> dict:
             "tags": tags,
             "description": data.get("description") or "",
             "preview": data.get("preview") or "",
-            "rating": rating_name(data.get("contentrating")),
         }
     except Exception:
         return empty
@@ -390,6 +387,20 @@ class _ThumbnailGenWorker(Worker):
         for wallpaper_path, out_path in self._candidates:
             if generate_thumbnail(self._lwe_binary, wallpaper_path, out_path):
                 self.thumbnail_ready.emit(wallpaper_path, out_path)
+
+
+class _RatingsWorker(Worker):
+    """Asks Steam for the age ratings of *wallpapers*."""
+
+    changed: ClassVar[Signal] = Signal()
+
+    def __init__(self, wallpapers: list[str]) -> None:
+        super().__init__()
+        self._wallpapers = wallpapers
+
+    def run(self) -> None:
+        if ratings.refresh(self._wallpapers):
+            self.changed.emit()
 
 
 # ---------------------------------------------------------------------------
@@ -542,14 +553,20 @@ class LibraryTab(QWidget):
     wallpaper_selected: ClassVar[Signal] = Signal(WallpaperInfo)
     wallpaper_apply_requested: ClassVar[Signal] = Signal(WallpaperInfo)
     add_to_playlist_requested: ClassVar[Signal] = Signal(WallpaperInfo)
+    # Other wallpapers may be hidden now.
+    ratings_changed: ClassVar[Signal] = Signal()
 
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
         self._state = LibraryState()
+        self._ratings = ratings.Ratings(self._state)
         self._only_favourites = False
         self._all_infos: list[WallpaperInfo] = []
         self._visible_cards: list[WallpaperCard] = []
-        self._selected_card: WallpaperCard | None = None
+        # The selected wallpapers, and the one the details are about.
+        self._marked: set[str] = set()
+        self._chosen = ""
+        self._ratings_worker: _RatingsWorker | None = None
         self._active_filter = "all"
         self._active_tags: set[str] = set()
         self._tag_buttons: dict[str, QPushButton] = {}
@@ -750,7 +767,6 @@ class LibraryTab(QWidget):
         self._visible_cards.clear()
         self._path_to_card.clear()
         self._thumbnails.clear()
-        self._selected_card = None
         self._active_tags.clear()
         self._tag_buttons.clear()
         self._tag_row_widget.hide()
@@ -790,6 +806,7 @@ class LibraryTab(QWidget):
             return
         self._seen_paths.add(info.path)
         self._seen_real_paths.add(real_path)
+        self._rate(info)
         self._all_infos.append(info)
         if self._matches_filter(info):
             self._add_card(info)
@@ -805,6 +822,7 @@ class LibraryTab(QWidget):
         self._rebuild_tag_row()
         self._update_status()
         self._start_thumbnail_generation()
+        self.ask_steam_for_ratings()
 
     def _show_empty(self) -> None:
         """Explain an empty library instead of showing a blank page."""
@@ -985,12 +1003,14 @@ class LibraryTab(QWidget):
         self._grid.clear_cards()
         self._visible_cards.clear()
         self._path_to_card.clear()  # these cards are about to be deleted
-        self._selected_card = None
 
         for info in self._all_infos:
             if self._matches_filter(info):
                 self._add_card(info)
 
+        # Nothing may happen to wallpapers that can't be seen.
+        self._marked &= set(self._path_to_card)
+        self._show_marks()
         self._update_status()
 
     def _matches_filter(self, info: WallpaperInfo) -> bool:
@@ -1031,6 +1051,8 @@ class LibraryTab(QWidget):
         card.add_to_playlist_requested.connect(self.add_to_playlist_requested)
         card.favourite_changed.connect(self._on_favourite_changed)
         card.workshop_requested.connect(self._on_workshop_requested)
+        card.mark_requested.connect(self._on_mark_requested)
+        card.rating_requested.connect(self._on_rating_requested)
         self._grid.add_card(card)
         self._visible_cards.append(card)
         self._path_to_card[info.path] = card
@@ -1066,11 +1088,73 @@ class LibraryTab(QWidget):
 
     def _on_card_selected(self, info: WallpaperInfo) -> None:
         """Update selection state and forward the signal."""
-        for card in self._visible_cards:
-            card.set_selected(card.info is info)
-            if card.info is info:
-                self._selected_card = card
+        self._marked, self._chosen = {info.path}, info.path
+        self._show_marks()
         self.wallpaper_selected.emit(info)
+
+    def _show_marks(self) -> None:
+        for path, card in self._path_to_card.items():
+            card.set_selected(path in self._marked, len(self._marked))
+
+    def _on_mark_requested(self, info: WallpaperInfo, up_to_here: bool) -> None:
+        """Select several wallpapers. The details stay those of the last single one."""
+        if up_to_here and self._chosen in self._path_to_card:
+            order = [card.info.path for card in self._visible_cards]
+            first, last = sorted((order.index(self._chosen), order.index(info.path)))
+            self._marked = set(order[first:last + 1])
+        else:
+            self._marked ^= {info.path}
+            self._chosen = info.path
+        self._show_marks()
+        self._update_status()
+
+    def keyPressEvent(self, event) -> None:  # type: ignore[override]  # noqa: N802
+        if event.matches(QKeySequence.StandardKey.SelectAll):
+            self._marked = set(self._path_to_card)
+            self._show_marks()
+            self._update_status()
+        else:
+            super().keyPressEvent(event)
+
+    # ------------------------------------------------------------------
+    # Age ratings
+    # ------------------------------------------------------------------
+
+    def _rate(self, info: WallpaperInfo) -> None:
+        info.rating, info.rating_source = self._ratings.of(info.path)
+
+    def _rate_again(self) -> None:
+        """Show ratings that changed, here and in the details."""
+        for info in self._all_infos:
+            self._rate(info)
+        self._apply_filter()
+        self.ratings_changed.emit()
+
+    def _on_rating_requested(self, info: WallpaperInfo, rating: str) -> None:
+        """Give *info*, or all selected wallpapers if it's one of them, an age rating."""
+        paths = self._marked if info.path in self._marked else {info.path}
+        try:
+            self._state.set_ratings(paths, rating)
+        except OSError as exc:
+            self._cannot_save(exc)
+            return
+        # Later, because the card that sent this is one of those replaced.
+        QTimer.singleShot(0, self, self._rate_again)
+
+    def ask_steam_for_ratings(self) -> None:
+        """Learn the ratings Steam has, if that's allowed. Nothing waits for it."""
+        if self._ratings_worker and self._ratings_worker.isRunning():
+            return
+        config.load()
+        if not config.steam_ratings:
+            return
+        self._ratings_worker = _RatingsWorker([info.path for info in self._all_infos])
+        self._ratings_worker.changed.connect(self._on_steam_answered)
+        self._ratings_worker.start()
+
+    def _on_steam_answered(self) -> None:
+        self._ratings.reload()
+        self._rate_again()
 
     # ------------------------------------------------------------------
     # Folder management
@@ -1117,6 +1201,9 @@ class LibraryTab(QWidget):
     # ------------------------------------------------------------------
 
     def _update_status(self) -> None:
+        if len(self._marked) > 1:
+            self._status_label.setText(f"{len(self._marked)} wallpapers selected. Right-click one of them to rate them all.")
+            return
         shown = len(self._visible_cards)
         total = len(self._all_infos)
         if shown == total:

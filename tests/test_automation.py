@@ -359,6 +359,41 @@ def test_playlist_while_an_app_runs(tmp_path):
     assert core.shown() == "12"
 
 
+def test_hidden_age_ratings_are_skipped(tmp_path):
+    core = _service(tmp_path)
+    state = library.LibraryState()
+    state.set_hidden_ratings(["Mature"])
+    state.set_ratings([str(tmp_path / n) for n in "36"], "Mature")
+    songs = core._playlists.create("p")
+    songs.wallpaper_paths, songs.interval_minutes = [str(tmp_path / n) for n in "345"], 5
+    RUNNING.add("steam")
+    _set(core, _rule(then="playlist", target=songs.id, monitors=["B"]))
+    assert core.shown() == "14"
+    for _ in range(4):
+        core._playlist_last_tick[songs.id] -= 301
+        core._on_playlist_tick()
+        assert core.shown() in ("14", "15")
+    # A rule for a hidden wallpaper leaves the next rule its turn.
+    _set(core, _rule("a", target=str(tmp_path / "6"), monitors=["B"]),
+         _rule("b", target=str(tmp_path / "5"), monitors=["B"]))
+    assert core.shown() == "15"
+    state.set_ratings([str(tmp_path / "6")], "")
+    core._check_automation()
+    assert core.shown() == "16"
+
+
+def test_playlist_with_only_hidden_ratings_changes_nothing(tmp_path):
+    core = _service(tmp_path)
+    state = library.LibraryState()
+    state.set_hidden_ratings(["Unrated"])
+    songs = core._playlists.create("p")
+    songs.wallpaper_paths, songs.interval_minutes = [str(tmp_path / "3")], 5
+    songs.monitor_assignments = ["B"]
+    before = core.shown()
+    core._on_playlist_tick()
+    assert core.shown() == before
+
+
 def test_profile_while_an_app_runs(tmp_path):
     core = _service(tmp_path)
     saved = core._profile_store.create("p", {"A": str(tmp_path / "5"), "B": "/gone"}, {})
