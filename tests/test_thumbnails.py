@@ -325,6 +325,19 @@ def test_the_thread_outlives_its_owner(tmp_path, monkeypatch):
     _until(lambda: ended and _ended(tmp_path))
 
 
+def test_leaving_after_qt_has_deleted_a_thread():
+    """Its Python half is still held, and closing Mural ended with an error."""
+    class Quick(workers.Worker):
+        def run(self):
+            pass
+
+    held = Quick()
+    held.finished.connect(held.deleteLater)
+    held.start()
+    _until(lambda: not shiboken6.isValid(held))
+    assert workers.leave(0) == 0
+
+
 def test_a_thread_nobody_holds_is_not_thrown_away():
     """Clicking from one wallpaper to the next replaced a busy one, and Mural crashed."""
     class Slow(workers.Worker):

@@ -19,6 +19,7 @@ import weakref
 from typing import Any
 
 from PySide6.QtCore import QThread, QTimer
+from shiboken6 import isValid
 
 logger = logging.getLogger(__name__)
 
@@ -51,11 +52,13 @@ class Worker(QThread):
 
 def leave(code: int) -> int:
     """Return *code* to end the program with, or end it here if a thread is still busy."""
-    for worker in list(_workers):
+    # some are deleted by Qt when they end, while Python still holds its half
+    workers = [worker for worker in list(_workers) if isValid(worker)]
+    for worker in workers:
         worker.stop()
     until = time.monotonic() + _WAIT_MS / 1000
     busy = [
-        worker for worker in list(_workers)
+        worker for worker in workers
         if worker.isRunning() and not worker.wait(max(0, int((until - time.monotonic()) * 1000)))
     ]
     if busy:
