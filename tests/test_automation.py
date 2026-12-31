@@ -25,6 +25,7 @@ from mural.core.monitor_manager import MonitorManager  # noqa: E402
 from mural.core.options import WallpaperOptions  # noqa: E402
 from mural.core.playlist import PlaylistStore  # noqa: E402
 from mural.core.profiles import ProfileStore  # noqa: E402
+from mural.core.history import History
 from mural.core.service import MuralCoreService  # noqa: E402
 from mural.gui import automation as page  # noqa: E402
 from mural.gui.automation import AutomationBox, RuleDialog, WallpaperChooser  # noqa: E402
@@ -194,6 +195,7 @@ class Service(MuralCoreService):
         self._runner = engine and BackendRunner(binary_path=engine.binary, on_running_changed=lambda _running: None)
         self._enabled, self._pause_reasons, self._plasma_desktop = True, set(), None
         self._theming, self._matched = Colours(), None
+        self._history = History()
         self._init_automation()
         self._rules.load()
         self.connected = ["A", "B"]

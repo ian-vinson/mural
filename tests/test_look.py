@@ -32,12 +32,7 @@ from PySide6.QtWidgets import (  # noqa: E402
 
 import mural.gui  # noqa: E402
 from mural import main  # noqa: E402
-from mural.backend import steam  # noqa: E402
-from mural.core import library  # noqa: E402
-from mural.gui import look, settings_tab  # noqa: E402
-from mural.gui.library_tab import LibraryTab  # noqa: E402
-from mural.gui.mainwindow import MainWindow  # noqa: E402
-from mural.gui.platform_tab import PlatformTab  # noqa: E402
+from mural.gui import look  # noqa: E402
 from mural.gui.wallpaper_card import CardKeys, WallpaperCard, WallpaperInfo  # noqa: E402
 
 APP = QApplication.instance() or QApplication([])
@@ -90,26 +85,9 @@ class _Core:
 
 
 @pytest.fixture
-def window(tmp_path, monkeypatch):
-    monkeypatch.setattr(library, "LIBRARY_FILE", tmp_path / "library.json")
-    monkeypatch.setattr(settings_tab, "_CONFIG_DIR", tmp_path)
-    monkeypatch.setattr(settings_tab, "_SETTINGS_JSON", tmp_path / "settings.json")
-    monkeypatch.setattr(steam, "ROOTS", (str(tmp_path / "steam"),))
-    monkeypatch.setattr(LibraryTab, "_start_thumbnail_generation", lambda self: None)
-    monkeypatch.setattr(PlatformTab, "_load_page", lambda self, **_: None)  # no network
-    made = []
-
-    def make(core=None):
-        made.append(MainWindow(core_proxy=core or _Core()))
-        return made[-1]
-
-    yield make
-    for each in made:
-        end = time.monotonic() + 5
-        while each._library_tab._scanning and time.monotonic() < end:
-            QTest.qWait(10)
-        each._status_timer.stop()
-        each.hide()
+def window(window):
+    """With a helper that is always there."""
+    return lambda core=None: window(core or _Core())
 
 
 # --- colours ------------------------------------------------------------------
@@ -308,7 +286,7 @@ def test_tray_menu(window):
     tray = main._build_tray(APP, here)
     texts = [a.text().replace("&", "") for a in tray.contextMenu().actions() if a.text()]
     assert texts == [
-        "Open Mural", "Next Wallpaper", "Pause Wallpapers", "Stop Wallpapers", "Mute Wallpapers",
+        "Open Mural", "Next Wallpaper", "Previous Wallpaper", "Pause Wallpapers", "Stop Wallpapers", "Mute Wallpapers",
         "Hide Desktop Icons", "Close Mural", "Stop Wallpapers and Quit",
     ]
 

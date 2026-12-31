@@ -2059,6 +2059,7 @@ class SettingsTab(QWidget):
             ("Mute / Unmute", "mural-cli mute"),
             ("Hide / Show desktop icons", "mural-cli icons"),
             ("Next wallpaper", "mural-cli next"),
+            ("Previous wallpaper", "mural-cli previous"),
             ("Random wallpaper", "mural-cli random"),
         )
         table = QTableWidget(len(commands), 2)
@@ -2070,7 +2071,7 @@ class SettingsTab(QWidget):
         table.verticalHeader().setVisible(False)
         table.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
         table.setSelectionMode(QTableWidget.SelectionMode.NoSelection)
-        table.setFixedHeight(look.grown(210))
+        table.setFixedHeight(look.grown(240))
         for row, (action, cmd) in enumerate(commands):
             table.setItem(row, 0, QTableWidgetItem(action))
             table.setItem(row, 1, QTableWidgetItem(cmd))

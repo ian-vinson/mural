@@ -88,6 +88,7 @@ from mural.core.monitor_manager import normalize_monitor_name
 from mural.gui import look, monitors, notices
 from mural.gui.fade_overlay import FadeOverlay
 from mural.gui.library_tab import LibraryTab
+from mural.gui.automation import title_of
 from mural.gui.icon import app_icon
 from mural.gui.monitor_map import MonitorMap, Showing
 from mural.gui.monitors import MonitorCombo, called
@@ -155,6 +156,8 @@ class _PreviewPanel(QWidget):
     applied: ClassVar[Signal] = Signal()
     # Somebody wants the options of this wallpaper, which is on the chosen monitor.
     wallpaper_wanted: ClassVar[Signal] = Signal(str)
+    # Somebody wants what this monitor showed before.
+    previous_wanted: ClassVar[Signal] = Signal(str)
     # Nothing is selected any more.
     left_details: ClassVar[Signal] = Signal()
 
@@ -175,6 +178,8 @@ class _PreviewPanel(QWidget):
         # The real size of a wallpaper is only known once the engine has shown it.
         self._picture_sizes: dict[str, QSize] = {}
         self._preview_run: PreviewRun | None = None
+        self._earlier: dict[str, str] = {}  # what each monitor showed before
+        self._previous_btns: list[QPushButton] = []
 
         self.setMinimumWidth(look.grown(_PREVIEW_MIN_W))
         self.setMaximumWidth(look.grown(_PREVIEW_MAX_W))
@@ -214,6 +219,10 @@ class _PreviewPanel(QWidget):
         self._map_note.setWordWrap(True)
         look.text(self._map_note, "muted", 11)
         layout.addWidget(self._map_note)
+        self._map_buttons = QHBoxLayout()
+        self._map_buttons.addWidget(self._new_previous_button())
+        self._map_buttons.addStretch()
+        layout.addLayout(self._map_buttons)
         layout.addStretch()
         return page
 
@@ -363,7 +372,10 @@ class _PreviewPanel(QWidget):
         self._apply_btn = QPushButton("Set as Wallpaper")
         self._apply_btn.setMinimumHeight(34)
         self._apply_btn.clicked.connect(self._on_apply)
-        layout.addWidget(self._apply_btn)
+        row = QHBoxLayout()
+        row.addWidget(self._apply_btn, 1)
+        row.addWidget(self._new_previous_button("Previous"))
+        layout.addLayout(row)
 
         self._download_btn = QPushButton("Download to Library")
         self._download_btn.setMinimumHeight(30)
@@ -445,6 +457,28 @@ class _PreviewPanel(QWidget):
         info = self._current_info
         if info is not None and info.source != "platform":
             _set_meta(self._rating_label, "Age rating:", _rating_text(info))
+
+    def _new_previous_button(self, text: str = "Previous Wallpaper") -> QPushButton:
+        button = QPushButton(text)
+        button.setAccessibleName("Previous Wallpaper")
+        button.setMinimumHeight(34)
+        button.setEnabled(False)
+        button.clicked.connect(lambda: self.previous_wanted.emit(self._monitor_combo.monitor()))
+        self._previous_btns.append(button)
+        return button
+
+    def show_earlier(self, earlier: dict[str, str]) -> None:
+        """Offer to go back on the chosen monitor. *earlier* is what each one showed before."""
+        self._earlier = earlier
+        monitor = self._monitor_combo.monitor()
+        path = earlier.get(monitor, "")
+        tip = (
+            f"Go back to “{title_of(path)}” on {called(monitor)}" if path
+            else f"{called(monitor)} has shown nothing else yet" if monitor else ""
+        )
+        for button in self._previous_btns:
+            button.setEnabled(bool(path))
+            button.setToolTip(tip)
 
     def refresh_monitors(self) -> None:
         """Re-query the Core Service for the current monitor list."""
@@ -726,6 +760,7 @@ class _PreviewPanel(QWidget):
             self._options.set_engine(engine)
 
     def _on_monitor_changed(self, _name: str) -> None:
+        self.show_earlier(self._earlier)
         self._refresh_monitor_res()
         self._load_options()
 
@@ -1253,6 +1288,11 @@ class MainWindow(QMainWindow):
         self.next_action.setEnabled(False)
         self.next_action.triggered.connect(self._next_wallpaper)
         service_menu.addAction(self.next_action)
+        self.previous_action = QAction("Pre&vious Wallpaper", self)
+        self.previous_action.setShortcut(QKeySequence("Ctrl+Backspace"))
+        self.previous_action.setEnabled(False)
+        self.previous_action.triggered.connect(lambda: self._previous_wallpaper(""))
+        service_menu.addAction(self.previous_action)
         self.pause_action = QAction("&Pause Wallpapers", self)
         self.pause_action.setShortcut(QKeySequence("Ctrl+P"))
         self.pause_action.setCheckable(True)
@@ -1308,6 +1348,7 @@ class MainWindow(QMainWindow):
         self._library_tab.thumbnail_changed.connect(self._preview.show_new_picture)
         self._library_tab.wallpaper_gone.connect(self._preview.forget)
         self._preview.wallpaper_wanted.connect(self._on_wallpaper_wanted)
+        self._preview.previous_wanted.connect(self._previous_wallpaper)
         self._preview.left_details.connect(self._library_tab.select_nothing)
         self._library_tab.is_fullscreen = self._something_is_fullscreen
         self._library_tab.thumbnails.progress.connect(self._settings_tab.show_thumbnail_progress)
@@ -1502,6 +1543,15 @@ class MainWindow(QMainWindow):
         except Exception as exc:
             self._tell(f"That didn't work: {exc}")
 
+    def _previous_wallpaper(self, monitor: str) -> None:
+        """Go back on *monitor*, or where something changed last."""
+        try:
+            if not self._core.PreviousWallpaper(monitor):
+                self._tell("There is no earlier wallpaper")
+        except Exception as exc:
+            self._tell(f"That didn't work: {exc}")
+        self._update_status_bar()
+
     def _tell(self, message: str) -> None:
         """Say something, beside the tray icon if the window is closed."""
         self.statusBar().showMessage(message, 6000)
@@ -1522,6 +1572,10 @@ class MainWindow(QMainWindow):
             action.setChecked(bool(status.get(key, False)))
         if "muted" in status:
             self._settings_tab.show_muted(bool(status["muted"]))
+
+        before = {monitor: now.get("before", "") for monitor, now in json.loads(status.get("shown", "{}")).items()}
+        self.previous_action.setEnabled(any(before.values()))
+        self._preview.show_earlier(before)
 
         known = list(status.get("monitors", []))
         if known != self._known_monitors:
@@ -1650,6 +1704,9 @@ class MainWindow(QMainWindow):
                 logger.debug("Could not read the service's status", exc_info=True)
 
         self.next_action.setEnabled(answers)
+        if not answers:
+            self.previous_action.setEnabled(False)
+            self._preview.show_earlier({})
         shown, tone = (
             ("Mural's helper isn't running", "bad") if not answers
             else ("Wallpapers stopped", "muted") if stopped

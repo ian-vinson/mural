@@ -220,7 +220,7 @@ def _build_tray(app: QApplication, window: MainWindow) -> QSystemTrayIcon:
     menu.addAction(open_action)
 
     menu.addActions([
-        window.next_action, window.pause_action, window.stop_action, window.mute_action, window.icons_action,
+        window.next_action, window.previous_action, window.pause_action, window.stop_action, window.mute_action, window.icons_action,
     ])
     menu.addSeparator()
     menu.addActions([window.close_action, window.quit_action])

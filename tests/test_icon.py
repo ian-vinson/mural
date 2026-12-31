@@ -64,7 +64,7 @@ def test_the_tray_shows_it():
     from PySide6.QtGui import QAction
 
     window = QMainWindow()
-    for name in ("next", "pause", "stop", "mute", "icons", "close", "quit"):
+    for name in ("next", "previous", "pause", "stop", "mute", "icons", "close", "quit"):
         setattr(window, f"{name}_action", QAction(name, window))
     tray = _build_tray(APP, window)
     same = app_icon().pixmap(22).toImage()

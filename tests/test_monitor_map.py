@@ -23,6 +23,7 @@ from PySide6.QtWidgets import QApplication, QWidget  # noqa: E402
 
 from mural.backend import steam  # noqa: E402
 from mural.core import library, service  # noqa: E402
+from mural.core.history import History  # noqa: E402
 from mural.core.monitor_manager import Monitor, MonitorManager  # noqa: E402
 from mural.core.playlist import Playlist  # noqa: E402
 from mural.core.service import MuralCoreService  # noqa: E402
@@ -313,13 +314,14 @@ def test_service_tells_what_is_on_each_monitor(tmp_path, monkeypatch):
     manager.assign_wallpaper("A", one)
     manager.assign_wallpaper("B", two)
     core._playlists = Store()
+    core._history = History()
     settings = {}
     monkeypatch.setattr(type(service._cfg), "get", lambda _self, key, default=None: settings.get(key, default))
     shown = core._on_each_monitor()
-    assert shown["A"] == {"wallpaper": one, "playlist": "Calm", "enabled": True}
-    assert shown["B"]["wallpaper"] == two and shown["C"] == {"wallpaper": "", "playlist": "", "enabled": True}
+    assert shown["A"] == {"wallpaper": one, "playlist": "Calm", "enabled": True, "before": ""}
+    assert shown["B"]["wallpaper"] == two and shown["C"] == {"wallpaper": "", "playlist": "", "enabled": True, "before": ""}
     manager.show_temporarily({"A": two})  # a rule
-    assert core._on_each_monitor()["A"] == {"wallpaper": two, "playlist": "", "enabled": True}
+    assert core._on_each_monitor()["A"] == {"wallpaper": two, "playlist": "", "enabled": True, "before": ""}
     manager.show_temporarily({})
     settings["screen_span"] = True
     assert {now["wallpaper"] for now in core._on_each_monitor().values()} == {one}

@@ -61,6 +61,7 @@ from mural.backend.runner import RUNTIME_DIR, BackendRunner, WallpaperAssignment
 from mural.config import config as _cfg, DOWNLOAD_DIR
 from mural.core import automation, login_screen, ratings, shortcuts, used, wallpapers
 from mural.core.automation import Rule, RuleStore, Watch
+from mural.core.history import History
 from mural.core.theming import Theming
 from mural.core.library import LibraryState, extra_folders
 from mural.core import options
@@ -171,6 +172,10 @@ class IMuralCore:
 
     def RandomWallpaper(self) -> Bool:
         """Apply a random library wallpaper to all monitors; returns True on success."""
+        ...
+
+    def PreviousWallpaper(self, monitor: Str) -> Bool:
+        """Go back on *monitor*, or wherever something changed last if it's empty."""
         ...
 
     def GetStatus(self) -> Dict[Str, Variant]:
@@ -388,6 +393,7 @@ class MuralCoreService(IMuralCore):
 
         _cfg.load()
         self._theming = Theming(_cfg.get)
+        self._history = History(lambda path: ratings.current().hides(path))
         if discovery.binary is not None:
             self._runner = self._create_runner(discovery.binary)
 
@@ -525,6 +531,7 @@ class MuralCoreService(IMuralCore):
         before, self._matched = self._matched or {}, shown
         primary = self._monitor_manager.primary_monitor()
         main = primary.name if primary and primary.name in shown else next(iter(shown), "")
+        self._history.remember(shown)
         new = {monitor: path for monitor, path in shown.items() if before.get(monitor) != path}
         if new and not starting:
             used.remember(new.values())
@@ -725,6 +732,20 @@ class MuralCoreService(IMuralCore):
     def RandomWallpaper(self) -> bool:  # type: ignore[override]
         return self._change_to(wallpapers.random_other)
 
+    def PreviousWallpaper(self, monitor: str) -> bool:  # type: ignore[override]
+        shown = {name: self._shown_on(name) for name in self.GetMonitors()}
+        if monitor:
+            monitors = [monitor] if monitor in shown else []
+        else:
+            monitors = self._history.last_changed(shown)
+        done = False
+        for name in monitors:
+            path = self._history.go_back(name, shown[name]) if self._runner else ""
+            if path:
+                logger.info("Back to %s on %s", path, name)
+                done = self.SetWallpaperOn([name], path) or done
+        return done
+
     def _refresh_ratings(self, again: bool) -> bool:
         """Learn the age ratings of new wallpapers also while the app is closed."""
         def _ask() -> None:
@@ -795,6 +816,7 @@ class MuralCoreService(IMuralCore):
                 "wallpaper": path,
                 "playlist": playlist.name if playlist and path in playlist.wallpaper_paths else "",
                 "enabled": bool(assignment is None or assignment.enabled),
+                "before": self._history.before(monitor, path),
             }
         return shown
 
@@ -1105,6 +1127,7 @@ class MuralCoreService(IMuralCore):
         """Called from the runner's threads. Don't try the broken one again after a reboot."""
         def _restore() -> bool:
             assignment = self._monitor_manager.get_assignment(monitor)
+            self._history.forget(monitor, failed)
             if self._monitor_manager.temporary.get(monitor) == failed:
                 self._release([monitor])
             elif assignment is not None and assignment.wallpaper == failed:

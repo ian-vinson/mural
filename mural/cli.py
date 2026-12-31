@@ -110,6 +110,13 @@ def cmd_next(_args: argparse.Namespace) -> int:
     return 0 if ok else 1
 
 
+def cmd_previous(args: argparse.Namespace) -> int:
+    ok = bool(_get_proxy().PreviousWallpaper(args.monitor or ""))
+    if not ok:
+        print("There is no earlier wallpaper.", file=sys.stderr)
+    return 0 if ok else 1
+
+
 def cmd_random(_args: argparse.Namespace) -> int:
     proxy = _get_proxy()
     ok = bool(proxy.RandomWallpaper())
@@ -354,6 +361,8 @@ def build_parser() -> argparse.ArgumentParser:
     p_icons = sub.add_parser("icons", help="Hide or show the desktop icons (KDE Plasma)")
     p_icons.add_argument("state", nargs="?", choices=["toggle", "hide", "show"], default="toggle")
     sub.add_parser("next", help="Switch to the next wallpaper in the library")
+    p_back = sub.add_parser("previous", help="Go back to the wallpaper before")
+    p_back.add_argument("monitor", nargs="?", help="Monitor name; undoes the last change if omitted")
     sub.add_parser("random", help="Switch to a random wallpaper from the library")
 
     # status
@@ -425,6 +434,7 @@ def main(argv: list[str] | None = None) -> None:
         "mute": cmd_mute,
         "icons": cmd_icons,
         "next": cmd_next,
+        "previous": cmd_previous,
         "random": cmd_random,
         "status": cmd_status,
         "monitors": cmd_monitors,

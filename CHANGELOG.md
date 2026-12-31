@@ -7,6 +7,8 @@ All notable changes to Mural are documented here.
 ## [Unreleased]
 
 ### Added
+- "Previous Wallpaper" goes back through the last 20 of each monitor: in the window, the tray, as a KDE shortcut and
+  with `mural-cli previous`.
 - An icon of its own, and an entry in the app menu. `uninstall.sh` removes Mural again and keeps your settings.
 - Options for every wallpaper: size, alignment, position, zoom, flip, speed, volume, mute, reaction to sound,
   brightness, contrast, saturation, hue and border colour. Drag the picture in the preview to move it, scroll to

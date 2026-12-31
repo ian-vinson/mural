@@ -22,6 +22,7 @@ from mural.core import options, playlist  # noqa: E402
 from mural.core.monitor_manager import MonitorManager  # noqa: E402
 from mural.core.options import WallpaperOptions  # noqa: E402
 from mural.core.playlist import PlaylistStore  # noqa: E402
+from mural.core.history import History
 from mural.core.service import MuralCoreService  # noqa: E402
 from mural.gui.mainwindow import _PreviewPanel  # noqa: E402
 from mural.gui.monitors_dialog import MonitorsDialog  # noqa: E402
@@ -62,6 +63,7 @@ class Service(MuralCoreService):
         self._init_automation()
         self._enabled, self._pause_reasons, self._plasma_desktop = True, set(), None
         self._matched, self._theming = None, SimpleNamespace(changed=lambda *_args, **_kw: None)
+        self._history = History()
 
     def shown(self):
         return {a.monitor_name: a.wallpaper for a in self._monitor_manager.active_assignments()}

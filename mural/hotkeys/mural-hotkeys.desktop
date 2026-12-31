@@ -4,7 +4,7 @@ Comment=Control the Mural animated wallpaper service
 Type=Application
 Icon=mural
 X-KDE-GlobalShortcutType=Service
-Actions=pause-resume;next;random;stop;mute;icons;
+Actions=pause-resume;next;previous;random;stop;mute;icons;
 
 [Desktop Action pause-resume]
 Name=Pause/Resume Wallpaper
@@ -13,6 +13,10 @@ Exec=mural-cli toggle
 [Desktop Action next]
 Name=Next Wallpaper
 Exec=mural-cli next
+
+[Desktop Action previous]
+Name=Previous Wallpaper
+Exec=mural-cli previous
 
 [Desktop Action random]
 Name=Random Wallpaper

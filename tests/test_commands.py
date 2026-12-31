@@ -166,6 +166,8 @@ def test_menu_entries_show_and_change_what_the_service_says():
 
         def __init__(self):
             self.stop_action, self.mute_action, self.icons_action = (QAction(checkable=True) for _ in range(3))
+            self.previous_action = QAction()
+            self._preview = SimpleNamespace(show_earlier=lambda _earlier: None)
             self._settings_tab = SettingsTab()
             self._playlist_tab = SimpleNamespace(show_engine_abilities=lambda _status: None)
             self._known_monitors, self._shown_problem = [], ""
