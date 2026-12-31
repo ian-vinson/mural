@@ -89,3 +89,6 @@ pictures and videos, or whose pictures and videos aren't what their endings say.
 Effects and layers will come later. A wallpaper that has them will name them in `needs`. A Mural that doesn't know
 them then says it has to be updated, instead of showing the wallpaper wrong. Fields that Mural doesn't know are
 ignored, and they are lost when the wallpaper is saved in the Create tab.
+
+The name `places` is kept free for named places in a picture, such as "ground" or "seat". Nothing reads it yet, and
+how a place is described isn't decided. Please don't use the name for anything else.
