@@ -60,6 +60,10 @@ class LibraryState:
         self._readable = True
         self._load()
 
+    def reload(self) -> None:
+        """Read the file again, because something else has replaced it."""
+        self.__init__()  # type: ignore[misc]
+
     def _load(self) -> None:
         try:
             data = json.loads(LIBRARY_FILE.read_text(encoding="utf-8"))

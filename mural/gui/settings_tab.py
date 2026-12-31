@@ -79,6 +79,7 @@ from mural.backend.features import engine_problem
 from mural.backend.runner import DECODERS, RENDER_DEBUG_TYPES
 from mural.core import login_screen, shortcuts
 from mural.gui import look
+from mural.gui.backup_box import BackupBox
 from mural.gui.automation import AutomationBox, WallpaperChooser, title_of
 from mural.gui.monitors import NAME, MonitorDelegate, called
 from mural.gui.monitors import layout as layout_of_monitors
@@ -396,12 +397,13 @@ class SettingsTab(QWidget):
 
         self._tool_results: dict[str, tuple[QLabel, str]] = {}
         self._automation = AutomationBox(self._core)
+        self.backup = BackupBox(self._core)
         self._dev_section = self._build_developer_section()
         self._dev_section.hide()
         self._pages = SettingsPages()
         for name, groups in (
             (GENERAL, (self._build_autostart_section(), self._build_sound_section(), self._build_frame_rate_section(),
-                       self._build_ratings_section())),
+                       self._build_ratings_section(), self.backup)),
             (MONITORS, (self._build_monitors_section(), self._build_profiles_section())),
             (PAUSING, (self._build_power_section(), self._build_other_apps_section(),
                        self._build_app_rules_section(), self._build_memory_section())),
@@ -2470,15 +2472,7 @@ class SettingsTab(QWidget):
             except Exception as exc:
                 errors.append(f"D-Bus: {exc}")
 
-        # Apply autostart via systemctl.
-        want_autostart = self._settings["autostart"]
-        current_enabled = _service_is_enabled()
-        if want_autostart and not current_enabled:
-            if not _systemctl_user("enable", _SYSTEMD_UNIT):
-                errors.append("Could not enable mural-core.service")
-        elif not want_autostart and current_enabled:
-            if not _systemctl_user("disable", _SYSTEMD_UNIT):
-                errors.append("Could not disable mural-core.service")
+        errors += self._apply_autostart()
 
         self._refresh_service_status()
         self._refresh_playlist_status()
@@ -2495,6 +2489,29 @@ class SettingsTab(QWidget):
             self._status_label.setText("Settings saved.")
 
         self.settings_saved.emit(self._settings)
+
+    def read_again(self) -> None:
+        """Show what is saved now. Changes that weren't saved are gone."""
+        self._settings = _load_settings()
+        self._populate_from_settings()
+        self.set_core_proxy(self._core)
+        self._unchanged = self._values()
+        self._show_unsaved()
+        self._apply_autostart()
+        self.settings_saved.emit(self._settings)
+
+    def _apply_autostart(self) -> list[str]:
+        """Start the helper at login, or not. Returns what went wrong."""
+        errors = []
+        want_autostart = self._settings["autostart"]
+        current_enabled = _service_is_enabled()
+        if want_autostart and not current_enabled:
+            if not _systemctl_user("enable", _SYSTEMD_UNIT):
+                errors.append("Could not enable mural-core.service")
+        elif not want_autostart and current_enabled:
+            if not _systemctl_user("disable", _SYSTEMD_UNIT):
+                errors.append("Could not disable mural-core.service")
+        return errors
 
     def _reset_to_defaults(self) -> None:
         """Reset all widgets to default values (does not save until Save is clicked)."""
@@ -2630,7 +2647,7 @@ class SettingsTab(QWidget):
         Args:
             proxy: A dasbus proxy for ``com.mural.Core``.
         """
-        self._core = proxy
+        self._core = self.backup.core = proxy
         self._automation.set_core(proxy)
         self._refresh_monitors()
         self._refresh_service_status()

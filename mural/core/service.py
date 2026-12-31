@@ -59,7 +59,7 @@ from mural.backend import quality, steam, transitions
 from mural.backend.discovery import DiscoveryResult, discover, find_lwe_binary
 from mural.backend.runner import RUNTIME_DIR, BackendRunner, WallpaperAssignment
 from mural.config import config as _cfg, DOWNLOAD_DIR
-from mural.core import automation, login_screen, pausing, ratings, shortcuts, used, wallpapers
+from mural.core import automation, backup, login_screen, pausing, ratings, shortcuts, used, wallpapers
 from mural.core.automation import Rule, RuleStore, Watch
 from mural.core.history import History
 from mural.core.theming import Theming
@@ -184,6 +184,10 @@ class IMuralCore:
 
     def ApplySettings(self) -> None:
         """Re-read playback settings from disk and restart lwe."""
+        ...
+
+    def RestoreBackup(self, path: Str) -> Str:
+        """Use what is in the backup at *path*. Returns JSON with "before", the file with what was, or "error"."""
         ...
 
     # ------------------------------------------------------------------
@@ -884,6 +888,33 @@ class MuralCoreService(IMuralCore):
         self._check_battery_pause()
         self._check_app_rule_pause()
         self._restart_schedule_timer()
+
+    def RestoreBackup(self, path: str) -> str:  # type: ignore[override]
+        try:
+            before = backup.restore(backup.read(Path(path)))
+        except backup.BackupError as exc:
+            logger.warning("RestoreBackup: %s", exc)
+            return json.dumps({"error": str(exc)})
+        except Exception as exc:
+            logger.exception("RestoreBackup")
+            return json.dumps({"error": f"Mural made a mistake: {exc}"})
+        logger.info("Restored a backup. What was before is in %s", before)
+        self._read_everything_again()
+        return json.dumps({"before": str(before)})
+
+    def _read_everything_again(self) -> None:
+        """All files have changed."""
+        self._playlists = PlaylistStore()
+        self._playlists.load()
+        self._monitor_manager.load_assignments()
+        self._rules = RuleStore()
+        self._rules.load()
+        self._active_rules = []
+        self._forget_ended()
+        self.ApplySettings()
+        self._check_automation()
+        self._update_automation_timer()
+        self._apply_all()
 
     # ------------------------------------------------------------------
     # Playlist D-Bus — read

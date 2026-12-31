@@ -1392,6 +1392,18 @@ class LibraryTab(QWidget):
         # Later, because the card that sent this is one of those replaced.
         QTimer.singleShot(0, self, self._rate_again)
 
+    def read_again(self) -> None:
+        """Show favourites, ratings, folders and the order as they are saved now."""
+        self._state.reload()
+        for rating, box in self._rating_boxes.items():
+            box.blockSignals(True)
+            box.setChecked(rating not in self._state.hidden_ratings)
+            box.blockSignals(False)
+        self._name_rating_button()
+        self._name_sort_button()
+        self._rate_again()
+        self._start_scan()
+
     def ask_steam_for_ratings(self) -> None:
         """Learn the ratings Steam has, if that's allowed. Nothing waits for it."""
         if self._ratings_worker and self._ratings_worker.isRunning():

@@ -7,6 +7,8 @@ All notable changes to Mural are documented here.
 ## [Unreleased]
 
 ### Added
+- A backup of everything that was set up, in one file, and a way back to it. It says what will change before it does. It
+  has no wallpapers and no passwords.
 - Several wallpapers can be selected in the library, with Ctrl, Shift and Ctrl+A or from the keyboard, to make them all
   favourites, add them to a playlist or give them an age rating.
 - "Surprise Me" sets any of the wallpapers the library shows now, and none the monitor had recently.

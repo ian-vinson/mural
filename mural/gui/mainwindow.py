@@ -1388,6 +1388,8 @@ class MainWindow(QMainWindow):
         # Settings saved → propagate to service and preview panel.
         self._settings_tab.settings_saved.connect(self._on_settings_saved)
         self._settings_tab.welcome_requested.connect(self.show_welcome)
+        self._settings_tab.backup.about_to_read.connect(self._preview.show_map)
+        self._settings_tab.backup.restored.connect(self._read_everything_again)
 
         # Developer mode toggle: Ctrl+Shift+D
         from PySide6.QtGui import QShortcut
@@ -1539,6 +1541,13 @@ class MainWindow(QMainWindow):
         self._library_tab.refresh()
         name = Path(local_path).stem
         self.statusBar().showMessage(f"Downloaded '{name}' to library.", 5000)
+
+    def _read_everything_again(self) -> None:
+        """A backup was restored."""
+        self._preview.show_map()
+        self._library_tab.read_again()
+        self._playlist_tab.set_core_proxy(self._core)
+        self._settings_tab.read_again()
 
     def _on_settings_saved(self, settings: dict) -> None:
         """Propagate relevant settings changes to the Core Service."""
