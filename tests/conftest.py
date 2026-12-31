@@ -7,12 +7,19 @@
 
 from __future__ import annotations
 
+import os
 import time
 
 import pytest
 
-from mural.core import history, ratings, used
-from mural.gui import arrivals, options_panel, window_size
+os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+
+from PySide6.QtWidgets import QApplication  # noqa: E402
+
+from mural.core import history, ratings, used  # noqa: E402
+from mural.gui import arrivals, options_panel, window_size  # noqa: E402
+
+APP = QApplication.instance() or QApplication([])
 
 
 @pytest.fixture(autouse=True)

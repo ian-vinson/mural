@@ -111,8 +111,13 @@ class LibraryState:
 
     def set_favourite(self, wallpaper: str, favourite: bool) -> None:
         """Add *wallpaper* to the favourites, or take it out."""
+        self.set_favourites([wallpaper], favourite)
+
+    def set_favourites(self, wallpapers: Iterable[str], favourite: bool) -> None:
+        """Do that for all *wallpapers* at once."""
         before = set(self._favourites)
-        (self._favourites.add if favourite else self._favourites.discard)(_key(wallpaper))
+        keys = set(map(_key, wallpapers))
+        self._favourites = self._favourites | keys if favourite else self._favourites - keys
         try:
             self._save()
         except OSError:

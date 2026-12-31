@@ -1483,8 +1483,8 @@ class MainWindow(QMainWindow):
             except Exception as exc:
                 self.statusBar().showMessage(f"Apply failed: {exc}", 5000)
 
-    def _on_add_to_playlist(self, info: WallpaperInfo) -> None:
-        """Show a playlist chooser, then add *info* to the selected playlist."""
+    def _on_add_to_playlist(self, infos: list[WallpaperInfo]) -> None:
+        """Add *infos* to a playlist; ask which one if there are several."""
         if not self._core:
             self.statusBar().showMessage(
                 "Mural's helper isn't running. Start it in the Wallpapers menu.", 5000
@@ -1501,27 +1501,34 @@ class MainWindow(QMainWindow):
                 "No playlists yet — create one in the Playlist tab first.", 5000
             )
             return
-
         if len(playlists) == 1:
-            pl = playlists[0]
-            self._playlist_tab.add_item_to_playlist(info, pl["id"])
-            self.statusBar().showMessage(
-                f"Added '{info.name}' to '{pl['name']}'", 4000
-            )
+            self._add_to_playlist(infos, playlists[0])
             return
 
-        # Multiple playlists — show a chooser menu at the cursor position.
-        from PySide6.QtGui import QCursor  # noqa: PLC0415
         menu = QMenu(self)
-        for pl in playlists:
-            act = menu.addAction(pl["name"])
-            act.setData(pl["id"])
-        chosen = menu.exec(QCursor.pos())
+        for playlist in playlists:
+            menu.addAction(playlist["name"].replace("&", "&&")).setData(playlist)
+        # Somebody who uses the keyboard looks at what has it, not at the pointer.
+        here = QApplication.focusWidget()
+        away = here is not None and not here.underMouse()
+        chosen = menu.exec(here.mapToGlobal(here.rect().center()) if away else QCursor.pos())
         if chosen:
-            self._playlist_tab.add_item_to_playlist(info, chosen.data())
-            self.statusBar().showMessage(
-                f"Added '{info.name}' to '{chosen.text()}'", 4000
-            )
+            self._add_to_playlist(infos, chosen.data())
+
+    def _add_to_playlist(self, infos: list[WallpaperInfo], playlist: dict) -> None:
+        try:
+            added = self._playlist_tab.add_to_playlist(infos, playlist["id"])
+        except Exception as exc:
+            logger.error("Can't add to a playlist: %s", exc)
+            added = -1
+        name, already = playlist["name"], len(infos) - added
+        if added < 0:
+            text = f"Couldn't add to '{name}'"
+        elif len(infos) == 1:
+            text = f"Added '{infos[0].name}' to '{name}'" if added else f"'{infos[0].name}' is already in '{name}'"
+        else:
+            text = f"Added {added} wallpapers to '{name}'" + (f", {already} were already in it" if already else "")
+        self.statusBar().showMessage(text, 5000)
 
     def _on_download_complete(self, local_path: str) -> None:
         """Refresh the library and show a status message after a download."""

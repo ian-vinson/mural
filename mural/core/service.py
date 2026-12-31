@@ -214,6 +214,10 @@ class IMuralCore:
         """Append *wallpaper_path* to playlist *playlist_id*."""
         ...
 
+    def AddAllToPlaylist(self, playlist_id: Str, wallpaper_paths: List[Str]) -> int:
+        """Append wallpapers that aren't in the playlist yet. Returns how many, or -1 without that playlist."""
+        ...
+
     def RemoveFromPlaylist(self, playlist_id: Str, index: int) -> Bool:
         """Remove the item at *index* from playlist *playlist_id*."""
         ...
@@ -927,16 +931,21 @@ class MuralCoreService(IMuralCore):
     # ------------------------------------------------------------------
 
     def AddToPlaylist(self, playlist_id: str, wallpaper_path: str) -> bool:  # type: ignore[override]
+        return self.AddAllToPlaylist(playlist_id, [wallpaper_path]) >= 0
+
+    def AddAllToPlaylist(self, playlist_id: str, wallpaper_paths: list[str]) -> int:  # type: ignore[override]
         pl = self._playlists.get(playlist_id)
         if not pl:
-            return False
-        if wallpaper_path not in pl.wallpaper_paths:
-            pl.wallpaper_paths.append(wallpaper_path)
-            pl.item_durations.append(0)  # default: use playlist interval
+            return -1
+        there = set(pl.wallpaper_paths)
+        new = [path for path in dict.fromkeys(wallpaper_paths) if path not in there]
+        if new:
+            pl.wallpaper_paths += new
+            pl.item_durations += [0] * len(new)  # default: use playlist interval
             self._playlists.save()
-            logger.info("AddToPlaylist %s: %s", pl.name, Path(wallpaper_path).name)
+            logger.info("Added %d wallpapers to the playlist %s", len(new), pl.name)
         self._update_tick_timer()
-        return True
+        return len(new)
 
     def RemoveFromPlaylist(self, playlist_id: str, index: int) -> bool:  # type: ignore[override]
         pl = self._playlists.get(playlist_id)

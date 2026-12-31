@@ -15,6 +15,7 @@ Layout:
 from __future__ import annotations
 
 import json
+from collections.abc import Iterable
 from pathlib import Path
 from typing import Any
 
@@ -706,19 +707,7 @@ class PlaylistTab(QWidget):
         )
         if not path:
             return
-        try:
-            ok = self._core.AddToPlaylist(self._selected_id, path)
-        except Exception as exc:
-            self._status_label.setText(f"AddToPlaylist error: {exc}")
-            return
-        if ok:
-            self._add_wp_item(path, 0)
-            pl = self._get_playlist(self._selected_id)
-            if pl:
-                pl.setdefault("wallpaper_paths", []).append(path)
-                pl.setdefault("item_durations", []).append(0)
-                self._update_wp_status(pl)
-                self._refresh_pl_count_badge()
+        self._add_paths([path])
 
     def _import_images(self) -> None:
         """Scan a directory for image files and batch-add them to the current playlist."""
@@ -747,55 +736,26 @@ class PlaylistTab(QWidget):
         )
         if reply != QMessageBox.StandardButton.Yes:
             return
-        added = 0
-        for img_path in images:
-            path_str = str(img_path)
-            try:
-                ok = self._core.AddToPlaylist(self._selected_id, path_str)
-            except Exception:
-                ok = False
-            if ok:
-                self._add_wp_item(path_str, 0)
-                pl = self._get_playlist(self._selected_id)
-                if pl:
-                    pl.setdefault("wallpaper_paths", []).append(path_str)
-                    pl.setdefault("item_durations", []).append(0)
-                added += 1
-        if added:
-            pl = self._get_playlist(self._selected_id)
-            if pl:
-                self._update_wp_status(pl)
-                self._refresh_pl_count_badge()
-        self._status_label.setText(f"Imported {added} image(s)")
+        self._status_label.setText(f"Imported {self._add_paths(map(str, images))} image(s)")
 
     def _on_items_dropped(self, paths: list) -> None:
         """Handle external file drops on the wallpaper list."""
         if not self._core or not self._selected_id:
             return
-        added = 0
-        for path_str in paths:
-            p = Path(path_str)
-            if not p.exists():
-                continue
-            # Accept both image files and directories (wallpaper packages)
-            if p.is_file() and p.suffix.lower() not in _IMAGE_EXTS:
-                continue
-            try:
-                ok = self._core.AddToPlaylist(self._selected_id, path_str)
-            except Exception:
-                ok = False
-            if ok:
-                self._add_wp_item(path_str, 0)
-                pl = self._get_playlist(self._selected_id)
-                if pl:
-                    pl.setdefault("wallpaper_paths", []).append(path_str)
-                    pl.setdefault("item_durations", []).append(0)
-                added += 1
-        if added:
-            pl = self._get_playlist(self._selected_id)
-            if pl:
-                self._update_wp_status(pl)
-                self._refresh_pl_count_badge()
+        # Pictures and folders with wallpapers
+        self._add_paths(path for path in paths if Path(path).is_dir() or (
+            Path(path).is_file() and Path(path).suffix.lower() in _IMAGE_EXTS))
+
+    def _add_paths(self, paths: Iterable[str]) -> int:
+        """Add wallpapers to the playlist shown. Returns how many were new in it."""
+        try:
+            added = self._core.AddAllToPlaylist(self._selected_id, list(paths))
+        except Exception as exc:
+            self._status_label.setText(f"Couldn't add this: {exc}")
+            return 0
+        if added > 0:
+            self._reload()
+        return max(added, 0)
 
     def _remove_wallpaper(self) -> None:
         if not self._core or not self._selected_id:
@@ -864,42 +824,12 @@ class PlaylistTab(QWidget):
     # Public API (called from MainWindow)
     # ------------------------------------------------------------------
 
-    def add_item_to_playlist(self, info: WallpaperInfo, playlist_id: str) -> None:
-        """Add *info.path* to the playlist identified by *playlist_id*.
-
-        Called by MainWindow after the user picks a playlist from the
-        chooser menu shown on right-click → Add to Playlist.
-        """
-        if not self._core:
-            return
-        try:
-            ok = self._core.AddToPlaylist(playlist_id, info.path)
-        except Exception:
-            return
-        if ok and playlist_id == self._selected_id:
-            self._add_wp_item(info.path, 0)
-            pl = self._get_playlist(playlist_id)
-            if pl:
-                pl.setdefault("wallpaper_paths", []).append(info.path)
-                pl.setdefault("item_durations", []).append(0)
-                self._update_wp_status(pl)
-                self._refresh_pl_count_badge()
-
-    def add_item(self, info: WallpaperInfo) -> None:
-        """Add *info* to the currently selected playlist (or first playlist).
-
-        Kept for backward compatibility; prefer ``add_item_to_playlist``.
-        """
-        if not self._core:
-            self._status_label.setText("Service unavailable — start mural-core.service")
-            return
-        target_id = self._selected_id
-        if not target_id and self._playlists:
-            target_id = self._playlists[0]["id"]
-        if not target_id:
-            self._status_label.setText("No playlist selected — create one first")
-            return
-        self.add_item_to_playlist(info, target_id)
+    def add_to_playlist(self, infos: list[WallpaperInfo], playlist_id: str) -> int:
+        """Add *infos* to a playlist. Returns how many were new in it. Raises what D-Bus raises."""
+        added = self._core.AddAllToPlaylist(playlist_id, [info.path for info in infos])
+        if added > 0:
+            self._reload()
+        return added
 
     def set_core_proxy(self, proxy: Any) -> None:
         """Update the service proxy and refresh."""

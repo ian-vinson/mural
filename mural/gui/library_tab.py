@@ -72,6 +72,7 @@ from mural.gui import look
 from mural.gui.arrivals import Arrivals, arrival_of
 from mural.gui.library_watch import LibraryWatch
 from mural.gui.notices import EmptyLibrary, HiddenNews
+from mural.gui.selection_bar import SelectionBar
 from mural.gui.thumbnails import Thumbnails
 from mural.gui.wallpaper_card import CardKeys, WallpaperCard, WallpaperInfo, card_height
 from mural.gui.workers import Worker
@@ -587,7 +588,7 @@ class LibraryTab(QWidget):
     # Forwarded from individual WallpaperCards.
     wallpaper_selected: ClassVar[Signal] = Signal(WallpaperInfo)
     wallpaper_apply_requested: ClassVar[Signal] = Signal(WallpaperInfo)
-    add_to_playlist_requested: ClassVar[Signal] = Signal(WallpaperInfo)
+    add_to_playlist_requested: ClassVar[Signal] = Signal(list)  # of WallpaperInfo
     # A wallpaper has another picture.
     thumbnail_changed: ClassVar[Signal] = Signal(WallpaperInfo)
     # A wallpaper is no longer installed.
@@ -688,7 +689,15 @@ class LibraryTab(QWidget):
         # Status bar
         self._status_label = QLabel("Scanning…")
         look.text(self._status_label, "muted", 11)
-        root.addWidget(self._status_label)
+        bottom = QHBoxLayout()
+        bottom.addWidget(self._status_label, 1)
+        self._selection = SelectionBar()
+        self._selection.favourite.connect(lambda on: self._set_favourites(self.selected(), on))
+        self._selection.playlist.connect(lambda: self.add_to_playlist_requested.emit(self.selected()))
+        self._selection.rating.connect(lambda rating: self._set_ratings(self.selected(), rating))
+        self._selection.nothing.connect(self._select_none)
+        bottom.addWidget(self._selection)
+        root.addLayout(bottom)
 
     def _build_toolbar(self) -> QHBoxLayout:
         toolbar = QHBoxLayout()
@@ -1197,8 +1206,9 @@ class LibraryTab(QWidget):
             self._thumbnails[info.path] = card.thumbnail
         card.selected.connect(self._on_card_selected)
         card.apply_requested.connect(self.wallpaper_apply_requested)
-        card.add_to_playlist_requested.connect(self.add_to_playlist_requested)
+        card.add_to_playlist_requested.connect(lambda info: self.add_to_playlist_requested.emit(self._with(info)))
         card.favourite_changed.connect(self._on_favourite_changed)
+        card.favourites_requested.connect(lambda info, on: self._set_favourites(self._with(info), on))
         card.workshop_requested.connect(self._on_workshop_requested)
         card.mark_requested.connect(self._on_mark_requested)
         card.rating_requested.connect(self._on_rating_requested)
@@ -1212,14 +1222,18 @@ class LibraryTab(QWidget):
 
     def _on_favourite_changed(self, info: WallpaperInfo, favourite: bool) -> None:
         """Remember a favourite and show it on its card."""
+        self._set_favourites([info], favourite)
+
+    def _set_favourites(self, infos: list[WallpaperInfo], favourite: bool) -> None:
         try:
-            self._state.set_favourite(info.path, favourite)
+            self._state.set_favourites((info.path for info in infos), favourite)
         except OSError as exc:
             self._cannot_save(exc)
             return
-        card = self._path_to_card.get(info.path)
-        if card is not None:
-            card.set_favourite(favourite)
+        for info in infos:
+            if info.path in self._path_to_card:
+                self._path_to_card[info.path].set_favourite(favourite)
+        self._update_status()
         if self._only_favourites:
             # Later, because the card that sent this is one of those replaced.
             QTimer.singleShot(0, self._apply_filter)
@@ -1244,6 +1258,7 @@ class LibraryTab(QWidget):
         self._marked, self._chosen = {info.path}, info.path
         self._see(info)
         self._show_marks()
+        self._update_status()
         self.wallpaper_selected.emit(info)
 
     def select(self, path: str) -> WallpaperInfo | None:
@@ -1258,11 +1273,20 @@ class LibraryTab(QWidget):
             self._marked, self._chosen = {info.path} & set(self._path_to_card), info.path
             self._see(info)
             self._show_marks()
+            self._update_status()
         return info
 
     def shown(self) -> list[WallpaperInfo]:
         """The wallpapers that pass all filters, in their order."""
         return [card.info for card in self._visible_cards]
+
+    def selected(self) -> list[WallpaperInfo]:
+        """The selected wallpapers, in the order they are shown."""
+        return [info for info in self.shown() if info.path in self._marked]
+
+    def _with(self, info: WallpaperInfo) -> list[WallpaperInfo]:
+        """All selected wallpapers if *info* is one of them, or else only that."""
+        return self.selected() if info.path in self._marked else [info]
 
     def select_nothing(self) -> None:
         self._marked, self._chosen = set(), ""
@@ -1309,8 +1333,16 @@ class LibraryTab(QWidget):
             self._marked = set(self._path_to_card)
             self._show_marks()
             self._update_status()
+        elif event.key() == Qt.Key.Key_Escape and len(self._marked) > 1:
+            self._select_none()
         else:
             super().keyPressEvent(event)
+
+    def _select_none(self) -> None:
+        """Go back to the wallpaper whose details are shown."""
+        self._marked = set()
+        self._show_marks()
+        self._update_status()
 
     # ------------------------------------------------------------------
     # Age ratings
@@ -1328,9 +1360,11 @@ class LibraryTab(QWidget):
 
     def _on_rating_requested(self, info: WallpaperInfo, rating: str) -> None:
         """Give *info*, or all selected wallpapers if it's one of them, an age rating."""
-        paths = self._marked if info.path in self._marked else {info.path}
+        self._set_ratings(self._with(info), rating)
+
+    def _set_ratings(self, infos: list[WallpaperInfo], rating: str) -> None:
         try:
-            self._state.set_ratings(paths, rating)
+            self._state.set_ratings((info.path for info in infos), rating)
         except OSError as exc:
             self._cannot_save(exc)
             return
@@ -1404,8 +1438,9 @@ class LibraryTab(QWidget):
             sum(info.rating in by_rating for info in hidden_news), by_rating,
             sum(info.rating not in by_rating for info in hidden_news),
         )
+        self._selection.show_for(self.selected(), self._state.is_favourite)
         if len(self._marked) > 1:
-            self._status_label.setText(f"{len(self._marked)} wallpapers selected. Right-click one of them to rate them all.")
+            self._status_label.setText(f"{len(self._marked)} wallpapers selected")
             return
         shown = len(self._visible_cards)
         total = len(self._all_infos)

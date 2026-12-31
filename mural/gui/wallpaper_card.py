@@ -31,6 +31,7 @@ Signals:
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import ClassVar
@@ -156,10 +157,22 @@ def _covering(picture: QPixmap) -> QPixmap:
     return look.fitted(picture, _CARD_W, _THUMB_H, Qt.AspectRatioMode.KeepAspectRatioByExpanding)
 
 
+def fill_with_ratings(menu: QMenu, choose: Callable[[str], None], now: str = "") -> None:
+    """Add the age ratings to *menu*, with a tick at the one it has *now*."""
+    for name in RATINGS:
+        if name != UNRATED:
+            action = menu.addAction(name)
+            action.setCheckable(True)
+            action.setChecked(name == now)
+            action.triggered.connect(lambda _=False, rating=name: choose(rating))
+    menu.addSeparator()
+    menu.addAction("As Given by the Author").triggered.connect(lambda: choose(""))
+
+
 class CardKeys(QObject):
     """Moves between the cards on *area* with the arrow keys.
 
-    For the Tab key they are one stop, or it would take hundreds to get past a library.
+    With Shift everything on the way is selected, with Ctrl nothing. For the Tab key they are one stop, or it would take hundreds to get past a library.
     """
 
     def __init__(self, area: QWidget) -> None:
@@ -214,7 +227,9 @@ class CardKeys(QObject):
         self._here = card
         card.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
 
-    def move(self, card: WallpaperCard, key: int) -> bool:
+    def move(
+        self, card: WallpaperCard, key: int, how: Qt.KeyboardModifier = Qt.KeyboardModifier.NoModifier,
+    ) -> bool:
         """Go from *card* where *key* leads. ``False`` if it isn't a key for this."""
         at, last = self._cards.index(card), len(self._cards) - 1
         tops = [c.mapTo(self._area, QPoint()).y() for c in self._cards]
@@ -231,8 +246,13 @@ class CardKeys(QObject):
             to = at
         elif key == Qt.Key.Key_Down and to > last and tops[at] == tops[last]:
             to = at
-        self._go(self._cards[max(0, min(last, to))])
-        self._select.start()
+        there = self._cards[max(0, min(last, to))]
+        self._go(there)
+        self._select.stop()
+        if how & Qt.KeyboardModifier.ShiftModifier:
+            there.mark_requested.emit(there.info, True)
+        elif not how & Qt.KeyboardModifier.ControlModifier:
+            self._select.start()
         return True
 
     def _go(self, card: WallpaperCard) -> None:
@@ -264,6 +284,8 @@ class WallpaperCard(QWidget):
 
     # Emitted when the wallpaper becomes a favourite, or no longer is one.
     favourite_changed: ClassVar[Signal] = Signal(WallpaperInfo, bool)
+    # Emitted to do that for this wallpaper, or all selected ones.
+    favourites_requested: ClassVar[Signal] = Signal(WallpaperInfo, bool)
     # Emitted to show the wallpaper's page in the Steam Workshop.
     workshop_requested: ClassVar[Signal] = Signal(WallpaperInfo)
     # Emitted to let the engine take a new picture.
@@ -590,9 +612,11 @@ class WallpaperCard(QWidget):
             self.apply_requested.emit(self._info)
         elif event.key() == Qt.Key.Key_Space and event.modifiers() & Qt.KeyboardModifier.ControlModifier:
             self.mark_requested.emit(self._info, False)
+        elif event.key() == Qt.Key.Key_Space and event.modifiers() & Qt.KeyboardModifier.ShiftModifier:
+            self.mark_requested.emit(self._info, True)
         elif event.key() == Qt.Key.Key_Space:
             self.selected.emit(self._info)
-        elif not (self.keys and self.keys.move(self, event.key())):
+        elif not (self.keys and self.keys.move(self, event.key(), event.modifiers())):
             super().keyPressEvent(event)
 
     def focusInEvent(self, event) -> None:  # type: ignore[override]  # noqa: N802
@@ -655,11 +679,14 @@ class WallpaperCard(QWidget):
         menu.exec(event.globalPos())
 
     def _fill_menu(self, menu: QMenu) -> None:
-        """Add what can be done with this wallpaper to *menu*."""
+        """Add what can be done with this wallpaper, or all selected ones, to *menu*."""
+        these = f" {self._together} Wallpapers" if self._together > 1 else ""
         if self._favourite is not None:
-            text = "Remove from Favourites" if self._favourite else "Add to Favourites"
-            menu.addAction(text).triggered.connect(self._toggle_favourite)
-        menu.addAction("Add to Playlist").triggered.connect(
+            text = f"Remove{these} from Favourites" if self._favourite else f"Add{these} to Favourites"
+            menu.addAction(text).triggered.connect(
+                lambda: self.favourites_requested.emit(self._info, not self._favourite)
+            )
+        menu.addAction(f"Add{these} to Playlist").triggered.connect(
             lambda: self.add_to_playlist_requested.emit(self._info)
         )
         if self._favourite is not None and workshop_id(self._info.path):
@@ -675,15 +702,9 @@ class WallpaperCard(QWidget):
     def _add_rating_menu(self, menu: QMenu) -> None:
         several = f" of {self._together} Wallpapers" if self._together > 1 else ""
         ratings = menu.addMenu(f"Set Age Rating{several}")
-        for name in RATINGS:
-            if name != UNRATED:
-                action = ratings.addAction(name)
-                action.setCheckable(True)
-                action.setChecked(self._together == 1 and self._info.rating == name)
-                action.triggered.connect(lambda _=False, r=name: self.rating_requested.emit(self._info, r))
-        ratings.addSeparator()
-        ratings.addAction("As Given by the Author").triggered.connect(
-            lambda: self.rating_requested.emit(self._info, "")
+        fill_with_ratings(
+            ratings, lambda rating: self.rating_requested.emit(self._info, rating),
+            self._info.rating if self._together == 1 else "",
         )
 
     # ------------------------------------------------------------------

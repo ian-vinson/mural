@@ -7,6 +7,8 @@ All notable changes to Mural are documented here.
 ## [Unreleased]
 
 ### Added
+- Several wallpapers can be selected in the library, with Ctrl, Shift and Ctrl+A or from the keyboard, to make them all
+  favourites, add them to a playlist or give them an age rating.
 - "Surprise Me" sets any of the wallpapers the library shows now, and none the monitor had recently.
 - Mural says why the wallpapers stand still, for example "Paused: fullscreen game, on battery", and offers to resume
   only when that helps.
@@ -92,6 +94,7 @@ All notable changes to Mural are documented here.
 - Double-clicking a wallpaper uses the monitor chosen in the panel instead of always the first one.
 
 ### Fixed
+- A playlist showed a wallpaper twice when it was added again, until it was opened anew.
 - `mural-cli resume` didn't undo a pause made in the window, and the window didn't undo `mural-cli pause`.
 - `install.sh` left out `mural-cli`, which the keyboard shortcuts need.
 - Web wallpapers lost what they had stored when Mural's service stopped, for example at logout.
