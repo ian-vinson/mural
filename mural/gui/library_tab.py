@@ -577,8 +577,8 @@ class LibraryTab(QWidget):
         scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
 
         self._empty = EmptyLibrary()
-        self._empty.add_folder.connect(self._add_folder)
-        self._empty.open_workshop.connect(self._open_workshop)
+        self._empty.add_folder.connect(self.add_folder)
+        self._empty.open_workshop.connect(self.open_workshop)
         self._empty.check_again.connect(self.refresh)
 
         self._pages = QStackedWidget()
@@ -639,7 +639,7 @@ class LibraryTab(QWidget):
             "Find new wallpapers in the Steam Workshop.\n"
             "Press Ctrl+R here when Steam has downloaded them."
         )
-        workshop_btn.clicked.connect(lambda: self._open_workshop())
+        workshop_btn.clicked.connect(lambda: self.open_workshop())
         toolbar.addWidget(workshop_btn)
 
         folders_btn = QPushButton("Folders")
@@ -1039,9 +1039,9 @@ class LibraryTab(QWidget):
             QTimer.singleShot(0, self._apply_filter)
 
     def _on_workshop_requested(self, info: WallpaperInfo) -> None:
-        self._open_workshop(workshop.workshop_id(info.path))
+        self.open_workshop(workshop.workshop_id(info.path))
 
-    def _open_workshop(self, item: str = "") -> None:
+    def open_workshop(self, item: str = "") -> None:
         """Show *item*, or the whole Workshop, in Steam."""
         if not workshop.open_page(item):
             QMessageBox.information(
@@ -1065,10 +1065,10 @@ class LibraryTab(QWidget):
     # Folder management
     # ------------------------------------------------------------------
 
-    def _add_folder(self) -> None:
+    def add_folder(self, parent: QWidget | None = None) -> None:
         """Open a directory picker and add the chosen folder to the scan list."""
         directory = QFileDialog.getExistingDirectory(
-            self,
+            parent or self,
             "Add Wallpaper Folder",
             str(Path.home()),
         )
@@ -1078,7 +1078,7 @@ class LibraryTab(QWidget):
     def _fill_folder_menu(self) -> None:
         """List the added folders, each with a way to take it out again."""
         self._folder_menu.clear()
-        self._folder_menu.addAction("Add Folder…").triggered.connect(self._add_folder)
+        self._folder_menu.addAction("Add Folder…").triggered.connect(lambda: self.add_folder())
         if self._state.folders:
             self._folder_menu.addSeparator()
         for folder in self._state.folders:

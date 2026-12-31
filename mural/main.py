@@ -434,6 +434,8 @@ def main(argv: list[str] | None = None) -> int:
 
     if not args.minimized:
         window.show()
+        if hasattr(window, "welcome_if_new"):
+            window.welcome_if_new()
 
     logger.info("Mural GUI ready")
     from mural.gui.workers import leave  # noqa: PLC0415

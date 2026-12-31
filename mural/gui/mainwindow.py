@@ -79,11 +79,13 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from mural.backend import discovery
-from mural.core import options
+from mural.backend import discovery, steam
+from mural.core import options, wallpapers
+from mural.core.library import extra_folders
 from mural.gui.fade_overlay import FadeOverlay
 from mural.gui.library_tab import LibraryTab
 from mural.gui.monitors_dialog import MonitorsDialog
+from mural.gui import notices
 from mural.gui.notices import ENGINE_MISSING, EngineNotice
 from mural.gui.options_panel import OptionsPanel, PositionPreview
 from mural.gui.preview_run import PreviewRun
@@ -91,6 +93,7 @@ from mural.gui.platform_tab import PlatformTab
 from mural.gui.playlist_tab import PlaylistTab
 from mural.gui.settings_tab import SettingsTab
 from mural.gui.wallpaper_card import WallpaperInfo
+from mural.gui.welcome import Checks, WelcomeGuide, is_new_user
 from mural.gui.workers import Worker
 from mural.utils.properties import resolve
 
@@ -1021,6 +1024,7 @@ class MainWindow(QMainWindow):
 
         self._known_monitors: list[str] | None = None
         self._shown_problem = ""
+        self._welcome: WelcomeGuide | None = None
 
         self._build_ui()
         self._build_menu()
@@ -1190,6 +1194,9 @@ class MainWindow(QMainWindow):
         service_menu.addActions([start_action, restart_action, stop_action])
 
         help_menu = menubar.addMenu("&Help")
+        self.welcome_action = QAction("&Welcome Guide", self)
+        self.welcome_action.triggered.connect(self.show_welcome)
+        help_menu.addAction(self.welcome_action)
         about_action = QAction("&About Mural", self)
         about_action.triggered.connect(self._show_about)
         help_menu.addAction(about_action)
@@ -1226,6 +1233,7 @@ class MainWindow(QMainWindow):
 
         # Settings saved → propagate to service and preview panel.
         self._settings_tab.settings_saved.connect(self._on_settings_saved)
+        self._settings_tab.welcome_requested.connect(self.show_welcome)
 
         # Developer mode toggle: Ctrl+Shift+D
         from PySide6.QtGui import QShortcut
@@ -1405,10 +1413,84 @@ class MainWindow(QMainWindow):
             self._shown_problem = problem
             self._status_bar_label.setText(problem or "Ready")
 
-    def _choose_engine(self) -> None:
-        problem = self._settings_tab.choose_engine()
+    # ------------------------------------------------------------------
+    # Welcome guide
+    # ------------------------------------------------------------------
+
+    def welcome_if_new(self) -> None:
+        """Open the guide if Mural was never used here."""
+        if is_new_user():
+            self.show_welcome()
+
+    def show_welcome(self) -> None:
+        if self._welcome is None:
+            self._welcome = guide = WelcomeGuide(self._welcome_checks(), self)
+            guide.finished.connect(self._welcome_closed)
+        self._welcome.open()
+
+    def _welcome_closed(self) -> None:
+        self._welcome.deleteLater()
+        self._welcome = None
+
+    def _welcome_checks(self) -> Checks:
+        def count() -> int:
+            return len(wallpapers.installed([*steam.workshop_folders(), *extra_folders()]))
+
+        return Checks(
+            steam=lambda: bool(steam.installations()),
+            wallpaper_engine=lambda: discovery.find_assets_path() is not None,
+            wallpapers=count,
+            engine=self._has_engine,
+            helper=self._helper_answers,
+            at_login=self._settings_tab.starts_at_login,
+            get_steam=lambda: notices.open_link(notices.STEAM_PAGE),
+            show_in_store=lambda: notices.open_link(notices.STORE_PAGE),
+            open_workshop=self._library_tab.open_workshop,
+            add_folder=lambda: self._library_tab.add_folder(self._welcome),
+            how_to_install=lambda: notices.open_link(notices.ENGINE_PAGE),
+            choose_engine=lambda: self._choose_engine(self._welcome),
+            look_for_engine=self._look_for_engine,
+            start_helper=self._start_helper,
+            start_at_login=self._start_at_login,
+            open_library=lambda: self._switch_tab(0),
+        )
+
+    def _helper_answers(self) -> bool:
+        try:
+            return bool(_read_status(self._core))
+        except Exception:
+            return False
+
+    def _has_engine(self) -> bool:
+        try:
+            return not _engine_missing(json.loads(_read_status(self._core).get("engine", "{}")))
+        except Exception:
+            return discovery.find_lwe_binary() is not None
+
+    def _start_helper(self) -> None:
+        """Start the service like at start-up, and use it."""
+        from mural.main import _ensure_service_running
+        core = _ensure_service_running(self._welcome or self)
+        if core is not None:
+            self._use_core(core)
+
+    def _use_core(self, core: Any) -> None:
+        self._core = core
+        for part in (self._preview, self._playlist_tab, self._settings_tab):
+            part.set_core_proxy(core)
+        self._update_status_bar()
+
+    def _start_at_login(self) -> None:
+        if not self._settings_tab.start_at_login():
+            QMessageBox.warning(
+                self._welcome or self, "Not Changed",
+                "Mural's helper can't be started at login. Was Mural installed with its install script?",
+            )
+
+    def _choose_engine(self, parent: QWidget | None = None) -> None:
+        problem = self._settings_tab.choose_engine(parent)
         if problem:
-            QMessageBox.warning(self, "Not an Engine", problem)
+            QMessageBox.warning(parent or self, "Not an Engine", problem)
         elif problem is not None:
             self._look_for_engine()
 

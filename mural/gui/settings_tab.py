@@ -340,6 +340,7 @@ class SettingsTab(QWidget):
     """
 
     settings_saved: Signal = Signal(dict)   # emitted after a successful save
+    welcome_requested: Signal = Signal()
 
     def __init__(self, core_proxy: Any | None = None, parent: QWidget | None = None) -> None:
         super().__init__(parent)
@@ -976,13 +977,27 @@ class SettingsTab(QWidget):
         if path:
             self._set_engine_path(path)
 
-    def choose_engine(self) -> str | None:
+    def starts_at_login(self) -> bool:
+        return _service_is_enabled()
+
+    def start_at_login(self) -> bool:
+        """Start the service at every login, without saving other changes on this page."""
+        if not _systemctl_user("enable", _SYSTEMD_UNIT):
+            return False
+        self._autostart_chk.setChecked(True)
+        self._settings["autostart"] = self._unchanged["autostart"] = True
+        _save_settings({**_load_settings(), "autostart": True})
+        return True
+
+    def choose_engine(self, parent: QWidget | None = None) -> str | None:
         """Ask for the engine's program and use it, without saving other changes on this page.
 
         Returns:
             Why it can't be used, empty if it can, ``None`` if nothing was chosen.
         """
-        path, _ = QFileDialog.getOpenFileName(self, "Choose the engine's program", str(Path.home()))
+        path, _ = QFileDialog.getOpenFileName(
+            parent or self, "Choose the engine's program", str(Path.home())
+        )
         if not path:
             return None
         problem = engine_problem(Path(path))
@@ -2079,6 +2094,9 @@ class SettingsTab(QWidget):
         layout.addWidget(_note(
             "The helper (mural-core.service) shows the wallpapers, also while this window is closed."
         ))
+        welcome_btn = QPushButton("Show Welcome Guide")
+        welcome_btn.clicked.connect(self.welcome_requested)
+        layout.addWidget(welcome_btn, alignment=Qt.AlignmentFlag.AlignLeft)
         self._refresh_service_status()
         return box
 

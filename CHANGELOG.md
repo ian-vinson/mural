@@ -23,6 +23,7 @@ All notable changes to Mural are documented here.
 - Settings on eight pages with plainer words, a search, and a dot on pages with changes that aren't saved.
 - Fixed: saving the settings forgot the wallpapers of KDE Activities, and which monitors are turned off if the
   service wasn't running or a monitor wasn't connected.
+- A welcome guide on the first start that checks what is needed. Open it again from the Help menu or Settings.
 - Favourites: click the star on a wallpaper, and show only those with the button above the library.
 - Choosing which age ratings the library shows. Wallpapers without a rating have their own entry.
 - Opening a wallpaper's page, or the whole Workshop, in Steam, to subscribe or unsubscribe there.
