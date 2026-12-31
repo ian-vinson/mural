@@ -81,6 +81,7 @@ All notable changes to Mural are documented here.
 - CI: tests, ruff and a package build.
 
 ### Changed
+- The settings only show tools for colours and lights that are installed or switched on. "Show all tools" shows the rest.
 - The options of a wallpaper begin with size, speed and volume. Everything else is under "More", which stays open if
   it was left open and has a mark if something in it was changed.
 - "Next" and "random" skip wallpapers whose age rating is hidden in the library.

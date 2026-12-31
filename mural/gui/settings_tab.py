@@ -38,7 +38,7 @@ import shutil
 import subprocess
 from collections.abc import Callable, Mapping
 from pathlib import Path
-from typing import Any
+from typing import Any, NamedTuple
 
 from PySide6.QtCore import Qt, QSize, QTime, QTimer, Signal
 from PySide6.QtGui import QPixmap
@@ -77,7 +77,7 @@ from mural.backend import quality, transitions
 from mural.backend.discovery import find_assets_path, find_lwe_binary
 from mural.backend.features import engine_problem
 from mural.backend.runner import DECODERS, RENDER_DEBUG_TYPES
-from mural.core import login_screen
+from mural.core import login_screen, shortcuts
 from mural.gui import look
 from mural.gui.automation import AutomationBox, WallpaperChooser, title_of
 from mural.gui.monitors import NAME, MonitorDelegate, called
@@ -168,6 +168,7 @@ _DEFAULT_SETTINGS: dict[str, Any] = {
     "hyprland_sync": False,
     "openrgb_sync": False,
     "openrgb_color_source": "dominant",
+    "show_all_tools": False,
     "screensaver_enabled": False,
     "screensaver_timeout_minutes": 5,
     "auto_sddm_update": False,
@@ -221,7 +222,8 @@ _ON_PAGE: dict[str, tuple[str, ...]] = {
         "transition", "transition_ms", "transition_pool", "playlist_interval_minutes", "time_schedule_enabled",
         "time_schedule", "activity_sync_enabled", "activity_wallpapers",
     ),
-    COLOURS: ("pywal_source", "matugen_sync", "hyprland_sync", "openrgb_sync", "openrgb_color_source"),
+    COLOURS: ("pywal_source", "matugen_sync", "hyprland_sync", "openrgb_sync", "openrgb_color_source",
+              "show_all_tools"),
     DESKTOP: (
         "plasma_desktop_integration", "show_now_playing", "mpris_to_wallpaper", "auto_sddm_update",
         "screensaver_enabled", "screensaver_timeout_minutes",
@@ -294,6 +296,23 @@ class _LoginWorker(Worker):
         except Exception as exc:
             logger.exception("The login screen couldn't be changed")
             self.done.emit(f"⚠ The login screen couldn't be changed: {exc}")
+
+
+class _Tool(NamedTuple):
+    """A program that can match the wallpaper."""
+
+    name: str
+    box: QGroupBox
+    installed: Callable[[], bool]
+    is_on: Callable[[], bool]
+    setting: str = ""
+
+
+def _has_openrgb() -> bool:
+    # As a Flatpak or AppImage it isn't a program one can find, but it has an entry in the menu or is running.
+    return bool(
+        find("openrgb") or shortcuts.app_name("org.openrgb.OpenRGB.desktop") or shortcuts.app_name("OpenRGB.desktop")
+    ) or openrgb.is_available()
 
 
 def _form(title: str) -> tuple[QGroupBox, QFormLayout]:
@@ -390,8 +409,7 @@ class SettingsTab(QWidget):
                        self._build_movement_section(), self._build_speed_section())),
             (CHANGING, (self._build_transition_section(), self._build_playlist_section(),
                         self._build_schedule_section(), self._automation, self._build_activities_section())),
-            (COLOURS, (self._build_openrgb_section(), self._build_pywal_section(), self._build_matugen_section(),
-                       self._build_waybar_section(), self._build_hyprland_section())),
+            (COLOURS, (*self._build_tools(), self._build_all_tools_section())),
             (DESKTOP, (self._build_icons_section(), self._build_now_playing_section(), self._build_hotkeys_section(),
                        self._build_login_section(), self._build_screensaver_section())),
             (ADVANCED, (self._build_engine_section(), self._build_textures_section(), self._build_older_section(),
@@ -1529,6 +1547,53 @@ class SettingsTab(QWidget):
         form.addRow("", self._plasma_desktop_note)
         return box
 
+    def _build_tools(self) -> list[QGroupBox]:
+        """The programs that can match the wallpaper: their names, settings, and how to tell what's in use."""
+        self._tools: list[_Tool] = [
+            _Tool("OpenRGB", self._build_openrgb_section(), _has_openrgb, self._openrgb_sync_chk.isChecked,
+                  "openrgb_sync"),
+            _Tool("pywal", self._build_pywal_section(), lambda: bool(find("wal")),
+                  lambda: self._pywal_source_combo.currentData() != "disabled", "pywal_source"),
+            _Tool("matugen", self._build_matugen_section(), lambda: bool(find("matugen")),
+                  self._matugen_sync_chk.isChecked, "matugen_sync"),
+            _Tool("Waybar", self._build_waybar_section(), lambda: bool(find("waybar")),
+                  self._WAYBAR_MODULE_PATH.exists),
+            _Tool("Hyprland", self._build_hyprland_section(),
+                  lambda: bool(find("Hyprland") or find("hyprland")) or hyprland.is_running(),
+                  self._hyprland_sync_chk.isChecked, "hyprland_sync"),
+        ]
+        return [tool.box for tool in self._tools]
+
+    def _build_all_tools_section(self) -> QGroupBox:
+        box, form = _form("Tools")
+        self._all_tools_chk = QCheckBox("Show all tools")
+        self._all_tools_chk.setProperty(ALSO, " ".join(tool.name for tool in self._tools) + " lights terminal colours")
+        self._all_tools_chk.toggled.connect(self._show_tools)
+        form.addRow("", self._all_tools_chk)
+        self._hidden_tools_note = _note("")
+        form.addRow("", self._hidden_tools_note)
+        return box
+
+    def _show_tools(self) -> None:
+        """Hide the tools this PC doesn't have, but none that is switched on."""
+        absent = [
+            tool for tool in self._tools
+            if not tool.is_on() and not self._is_saved_on(tool) and not tool.installed()
+        ]
+        show_all = self._all_tools_chk.isChecked()
+        for tool in self._tools:
+            tool.box.setVisible(show_all or tool not in absent)
+        names = ", ".join(tool.name for tool in absent)
+        self._hidden_tools_note.setText(
+            "All tools Mural can work with are shown." if not absent
+            else f"Not installed: {names}." if show_all
+            else f"Hidden, because they aren't installed: {names}."
+        )
+
+    def _is_saved_on(self, tool: _Tool) -> bool:
+        """Whether Mural's helper still uses *tool*, because a change isn't saved."""
+        return self._settings.get(tool.setting, "disabled") not in (False, "disabled")
+
     def _tool_result(self, tool: str, form: QFormLayout, missing: str = "") -> None:
         """A line that says what a tool did the last time, or *missing* if it isn't there."""
         label = _note(missing)
@@ -2219,6 +2284,8 @@ class SettingsTab(QWidget):
         self._matugen_sync_chk.setChecked(s.get("matugen_sync", False))
         self._hyprland_sync_chk.setChecked(s.get("hyprland_sync", False))
         self._openrgb_sync_chk.setChecked(s.get("openrgb_sync", False))
+        self._all_tools_chk.setChecked(s.get("show_all_tools", False))
+        self._show_tools()
         rgb_src = s.get("openrgb_color_source", "dominant")
         rgb_idx = self._openrgb_color_source_combo.findText(rgb_src)
         if rgb_idx >= 0:
@@ -2350,6 +2417,7 @@ class SettingsTab(QWidget):
             "hyprland_sync": self._hyprland_sync_chk.isChecked(),
             "openrgb_sync": self._openrgb_sync_chk.isChecked(),
             "openrgb_color_source": self._openrgb_color_source_combo.currentText(),
+            "show_all_tools": self._all_tools_chk.isChecked(),
             "screensaver_enabled": self._screensaver_enabled_chk.isChecked(),
             "screensaver_timeout_minutes": self._screensaver_timeout_spin.value(),
             "auto_sddm_update": self._auto_sddm_update_chk.isChecked(),
@@ -2442,6 +2510,7 @@ class SettingsTab(QWidget):
     def showEvent(self, event) -> None:
         super().showEvent(event)
         self._results_timer.start()
+        self._show_tools()
         self._show_tool_results()
         self._refresh_profiles()
         self._refresh_gpu_info()

@@ -30,7 +30,7 @@ OTHER = {
     "clamping": "repeat", "render_debug": True, "render_debug_type": "base-only", "antialiasing": "x4",
     "texture_resolution": "half", "post_processing": "disabled", "reflections": "off", "autostart": False, "steam_ratings": False,
     "playlist_interval_minutes": 7, "pywal_source": "last", "show_now_playing": False, "mpris_to_wallpaper": True,
-    "matugen_sync": True, "hyprland_sync": True, "openrgb_sync": True, "openrgb_color_source": "average", "screensaver_enabled": True,
+    "matugen_sync": True, "hyprland_sync": True, "openrgb_sync": True, "openrgb_color_source": "average", "show_all_tools": True, "screensaver_enabled": True,
     "screensaver_timeout_minutes": 9, "auto_sddm_update": True, "plasma_desktop_integration": False,
     "fade_transition": False, "fade_duration_ms": 900, "transition_mode": "overlap", "transition": "random",
     "transition_ms": 2100, "transition_pool": ["ice"], "activity_sync_enabled": True,
@@ -148,6 +148,7 @@ def test_marks_are_on_the_page_with_the_control(make):
         (tab._openrgb_sync_chk, tab._openrgb_sync_chk.toggle),
         (tab._matugen_sync_chk, tab._matugen_sync_chk.toggle),
         (tab._hyprland_sync_chk, tab._hyprland_sync_chk.toggle),
+        (tab._all_tools_chk, tab._all_tools_chk.toggle),
         (tab._mpris_to_wallpaper_chk, tab._mpris_to_wallpaper_chk.toggle),
         (tab._auto_sddm_update_chk, tab._auto_sddm_update_chk.toggle),
         (tab._clamping_combo, lambda: tab._clamping_combo.setCurrentIndex(1)),
@@ -225,3 +226,63 @@ def test_developer_settings_are_found_only_when_shown(make):
 def test_no_group_is_left_out(make):
     tab = make()
     assert all(tab._pages.page_of(box) for box in tab.findChildren(QGroupBox))
+
+
+# --- tools for colours and lights ---------------------------------------------------
+
+
+@pytest.fixture
+def installed(monkeypatch, tmp_path):
+    programs = set()
+    monkeypatch.setattr(settings_tab, "find", lambda name: f"/usr/bin/{name}" if name in programs else None)
+    monkeypatch.setattr(settings_tab.shortcuts, "app_name", lambda _name: "")
+    monkeypatch.setattr(settings_tab.openrgb, "is_available", lambda: False)
+    monkeypatch.setattr(settings_tab.hyprland, "is_running", lambda: False)
+    monkeypatch.setattr(settings_tab.SettingsTab, "_WAYBAR_MODULE_PATH", tmp_path / "mural-waybar.py")
+    return programs
+
+
+def _tools(tab):
+    return {tool.name for tool in tab._tools if not tool.box.isHidden()}
+
+
+ALL = {"OpenRGB", "pywal", "matugen", "Waybar", "Hyprland"}
+
+
+def test_only_tools_this_pc_has_are_shown(make, installed):
+    installed |= {"wal", "waybar"}
+    tab = make()
+    assert _tools(tab) == {"pywal", "Waybar"}
+    assert tab._hidden_tools_note.text() == "Hidden, because they aren't installed: OpenRGB, matugen, Hyprland."
+    assert not [entry for entry in tab._pages.entries() if "matugen's settings" in entry.text]
+    tab._pages.search.setText("matugen")  # finds the way to it
+    assert tab._pages.results.item(0).text().startswith("Show all tools")
+    installed.add("matugen")
+    tab.show()
+    assert _tools(tab) == {"pywal", "Waybar", "matugen"}
+    tab._all_tools_chk.setChecked(True)
+    assert _tools(tab) == ALL
+    tab._save()
+    assert _saved()["show_all_tools"] is True and _tools(make()) == ALL
+
+
+def test_a_tool_that_is_on_is_never_hidden(make, installed):
+    on = {"openrgb_sync": True, "pywal_source": "primary", "matugen_sync": True, "hyprland_sync": True}
+    settings_tab.SettingsTab._WAYBAR_MODULE_PATH.write_text("")
+    tab = make(on)
+    assert _tools(tab) == ALL
+    settings_tab.SettingsTab._WAYBAR_MODULE_PATH.unlink()
+    tab._matugen_sync_chk.setChecked(False)
+    assert "matugen" in _tools(tab), "not under the pointer"
+    tab.show()
+    assert _tools(tab) == ALL - {"Waybar"}, "matugen is still on until that is saved"
+    tab._save()
+    tab.hide()
+    tab.show()
+    assert _tools(tab) == ALL - {"Waybar", "matugen"}
+
+
+def test_tools_that_run_without_a_program_in_the_path(make, installed, monkeypatch):
+    monkeypatch.setattr(settings_tab.openrgb, "is_available", lambda: True)
+    monkeypatch.setattr(settings_tab.hyprland, "is_running", lambda: True)
+    assert _tools(make()) == {"OpenRGB", "Hyprland"}
