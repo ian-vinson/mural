@@ -18,11 +18,9 @@ Its answers are kept in ``~/.local/share/mural/steam-ratings.json``::
 
 from __future__ import annotations
 
-import contextlib
 import json
 import logging
 import os
-import tempfile
 import threading
 import time
 import urllib.error
@@ -34,6 +32,7 @@ from typing import Any, NamedTuple
 
 from mural.core import library
 from mural.core.library import RATINGS, UNRATED, LibraryState, rating_name
+from mural.utils import saved
 from mural.utils.properties import read_project, resolve
 from mural.utils.workshop import workshop_id
 
@@ -141,28 +140,7 @@ def _stamp(file: Path) -> tuple[Any, ...]:
 
 
 def _saved_answers() -> dict[str, dict[str, Any]]:
-    try:
-        data = json.loads(STEAM_FILE.read_text(encoding="utf-8"))
-        items = data["items"] if data["version"] == VERSION else {}
-        return {str(k): v for k, v in items.items() if isinstance(v, dict)}
-    except FileNotFoundError:
-        return {}
-    except (OSError, ValueError, KeyError, TypeError, AttributeError) as exc:
-        logger.warning("Can't read %s: %s", STEAM_FILE, exc)
-        return {}
-
-
-def _save_answers(items: Mapping[str, dict[str, Any]]) -> None:
-    STEAM_FILE.parent.mkdir(parents=True, exist_ok=True)
-    handle, name = tempfile.mkstemp(dir=STEAM_FILE.parent, prefix=STEAM_FILE.name)
-    try:
-        with os.fdopen(handle, "w", encoding="utf-8") as file:
-            json.dump({"version": VERSION, "items": items}, file)
-        os.replace(name, STEAM_FILE)
-    except BaseException:
-        with contextlib.suppress(OSError):
-            os.unlink(name)
-        raise
+    return {k: v for k, v in saved.read(STEAM_FILE, VERSION).items() if isinstance(v, dict)}
 
 
 def ask_steam(numbers: list[str]) -> dict[str, str | None]:
@@ -188,9 +166,9 @@ def refresh(wallpapers: Iterable[str | Path]) -> bool:
     Takes a few seconds for a large library. Without the internet, everything stays as it is.
     """
     with _asking:
-        saved, now = _saved_answers(), time.time()
+        known, now = _saved_answers(), time.time()
         numbers = dict.fromkeys(filter(None, (workshop_id(str(path)) for path in wallpapers)))
-        due = [n for n in numbers if not 0 <= now - _asked(saved.get(n)) < ASK_AGAIN_SECONDS]
+        due = [n for n in numbers if not 0 <= now - _asked(known.get(n)) < ASK_AGAIN_SECONDS]
         changed = False
         for start in range(0, len(due), _AT_ONCE):
             if start:
@@ -202,15 +180,15 @@ def refresh(wallpapers: Iterable[str | Path]) -> bool:
                 logger.info("Steam didn't tell the age ratings: %s", exc)
                 break
             # The app and the service both do this.
-            saved = _saved_answers()
+            known = _saved_answers()
             for number in batch:
-                before = str(saved.get(number, {}).get("rating") or "")
+                before = str(known.get(number, {}).get("rating") or "")
                 rating = answers.get(number)
                 # Steam forgets wallpapers that were taken down, but they are still installed.
-                saved[number] = {"rating": before if rating is None else rating, "asked": int(now)}
-                changed |= saved[number]["rating"] != before
+                known[number] = {"rating": before if rating is None else rating, "asked": int(now)}
+                changed |= known[number]["rating"] != before
             try:
-                _save_answers(saved)
+                saved.write(STEAM_FILE, VERSION, known)
             except OSError as exc:
                 logger.error("Can't save Steam's age ratings: %s", exc)
                 break

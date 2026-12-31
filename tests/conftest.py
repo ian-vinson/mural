@@ -9,7 +9,16 @@ from __future__ import annotations
 
 import pytest
 
-from mural.core import ratings
+from mural.core import ratings, used
+from mural.gui import arrivals
+
+
+@pytest.fixture(autouse=True)
+def _own_notes(monkeypatch, tmp_path_factory):
+    """Tests start without notes about earlier wallpapers."""
+    folder = tmp_path_factory.mktemp("notes")
+    monkeypatch.setattr(arrivals, "ARRIVALS_FILE", folder / "arrivals.json")
+    monkeypatch.setattr(used, "USED_FILE", folder / "used.json")
 
 
 @pytest.fixture(autouse=True)

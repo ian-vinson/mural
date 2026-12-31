@@ -388,6 +388,12 @@ class _PreviewPanel(QWidget):
             self._position.show_picture(info.thumbnail_path)
             self._start_palette_extraction(info.thumbnail_path)
 
+    def forget(self, path: str) -> None:
+        """Show nothing instead of a wallpaper that is gone."""
+        if self._current_info is not None and self._current_info.path == path:
+            self._current_info = None
+            self._show_empty_state()
+
     def refresh_rating(self) -> None:
         """Show the age rating of the current wallpaper as it is now."""
         info = self._current_info
@@ -1192,6 +1198,7 @@ class MainWindow(QMainWindow):
         self._library_tab.wallpaper_selected.connect(self._preview.show_wallpaper)
         self._library_tab.ratings_changed.connect(self._preview.refresh_rating)
         self._library_tab.thumbnail_changed.connect(self._preview.show_new_picture)
+        self._library_tab.wallpaper_gone.connect(self._preview.forget)
         self._library_tab.is_fullscreen = self._something_is_fullscreen
         self._library_tab.thumbnails.progress.connect(self._settings_tab.show_thumbnail_progress)
         self._settings_tab.thumbnails_requested.connect(self._make_missing_thumbnails)

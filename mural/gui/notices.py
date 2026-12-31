@@ -66,6 +66,46 @@ class EngineNotice(QFrame):
         self.setVisible(missing)
 
 
+class HiddenNews(QFrame):
+    """A line above the library that says that new wallpapers aren't shown, and why."""
+
+    show_them = Signal()
+    dismissed = Signal()
+
+    def __init__(self, parent: QWidget | None = None) -> None:
+        super().__init__(parent)
+        self.setFrameShape(QFrame.Shape.StyledPanel)
+        row = QHBoxLayout(self)
+        row.setContentsMargins(10, 4, 6, 4)
+        self.text = QLabel()
+        self.text.setWordWrap(True)
+        row.addWidget(self.text, 1)
+        self.show_button = QPushButton("Clear Filters")
+        self.show_button.clicked.connect(lambda: self.show_them.emit())
+        row.addWidget(self.show_button)
+        dismiss = QPushButton("OK")
+        dismiss.setToolTip("Don't say this about these wallpapers again")
+        dismiss.clicked.connect(lambda: self.dismissed.emit())
+        row.addWidget(dismiss)
+        self.hide()
+
+    def tell(self, by_rating: int, ratings: list[str], by_filter: int) -> None:
+        """Say how many are hidden *by_rating*, namely by these *ratings*, and how many *by_filter*."""
+        said = []
+        if by_rating:
+            said.append(f"{_new(by_rating)} hidden by age rating ({', '.join(ratings)}). "
+                        "The Ratings button can show them.")
+        if by_filter:
+            said.append(f"{_new(by_filter)} hidden by the search or a filter.")
+        self.text.setText(" ".join(said))
+        self.show_button.setVisible(bool(by_filter))
+        self.setVisible(bool(said))
+
+
+def _new(count: int) -> str:
+    return "1 new wallpaper is" if count == 1 else f"{count} new wallpapers are"
+
+
 class EmptyLibrary(QWidget):
     """Instead of the wallpapers while there are none: why, and what to do."""
 

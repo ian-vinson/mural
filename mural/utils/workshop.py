@@ -12,6 +12,7 @@ Mural never needs anybody's account.
 from __future__ import annotations
 
 import logging
+import os
 import subprocess
 from pathlib import Path
 
@@ -29,6 +30,12 @@ def workshop_id(wallpaper: str) -> str:
     path = Path(wallpaper)
     own = path.name.isascii() and path.name.isdigit()
     return path.name if own and path.parent.name == APP_ID else ""
+
+
+def wallpaper_key(wallpaper: str) -> str:
+    """What stays the same for *wallpaper*, also if its folder is moved to another drive."""
+    # The same folder can be reached through ~/.steam and ~/.local/share/Steam.
+    return workshop_id(wallpaper) or os.path.realpath(wallpaper)
 
 
 def page_urls(item: str = "") -> tuple[str, str]:

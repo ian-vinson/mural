@@ -29,14 +29,19 @@ progresses via Qt signals.
 
 from __future__ import annotations
 
+import bisect
+import contextlib
 import json
 import logging
+import os
+import re
 from collections.abc import Callable, Iterable
+from dataclasses import fields
 from pathlib import Path
 from typing import ClassVar
 
-from PySide6.QtCore import QEvent, Qt, QTimer, Signal
-from PySide6.QtGui import QKeySequence, QPixmap
+from PySide6.QtCore import QCoreApplication, QEvent, Qt, QTimer, Signal
+from PySide6.QtGui import QActionGroup, QKeySequence, QPixmap
 from PySide6.QtWidgets import (
     QCheckBox,
     QFileDialog,
@@ -49,6 +54,7 @@ from PySide6.QtWidgets import (
     QProgressBar,
     QPushButton,
     QScrollArea,
+    QScrollBar,
     QSizePolicy,
     QStackedWidget,
     QVBoxLayout,
@@ -60,15 +66,18 @@ from shiboken6 import isValid
 
 from mural.backend import steam
 from mural.config import config
-from mural.core import ratings
-from mural.core.library import RATINGS, LibraryState, extra_folders
+from mural.core import ratings, used
+from mural.core.library import RATINGS, SORTS, LibraryState, extra_folders
 from mural.gui import look
-from mural.gui.notices import EmptyLibrary
+from mural.gui.arrivals import Arrivals, arrival_of
+from mural.gui.library_watch import LibraryWatch
+from mural.gui.notices import EmptyLibrary, HiddenNews
 from mural.gui.thumbnails import Thumbnails
 from mural.gui.wallpaper_card import CardKeys, WallpaperCard, WallpaperInfo, card_height
 from mural.gui.workers import Worker
 from mural.utils import thumbnail_gen, workshop
 from mural.utils.properties import resolve
+from mural.utils.workshop import wallpaper_key
 
 logger = logging.getLogger(__name__)
 
@@ -82,6 +91,8 @@ _IMAGE_EXTS = {".jpg", ".jpeg", ".png", ".gif", ".bmp", ".webp"}
 # Card grid spacing
 _CARD_SPACING = 12
 _CARD_W = 200
+
+_DIGITS = re.compile(r"(\d+)")
 
 _CHIP = """
 QPushButton { background: palette(button); color: palette(button-text); border: 1px solid palette(mid);
@@ -98,59 +109,81 @@ QPushButton:checked:focus { border-color: palette(window-text); }
 # ---------------------------------------------------------------------------
 
 class _LibraryScanWorker(Worker):
-    """Scans a list of directories for wallpapers on a background thread.
-
-    Emits :attr:`wallpaper_found` for each discovered wallpaper so the
-    grid can stream results in as the scan progresses.
+    """Looks for wallpapers on a background thread.
 
     Args:
-        directories: Paths to scan recursively for wallpapers.
+        directories: Folders to look in, and in their folders.
+        arrivals: When the known wallpapers arrived. Only read here.
+        order: Sorts them, so the first ones shown are the first ones there.
+        quiet: As for :func:`~mural.backend.steam.is_complete`.
     """
 
     wallpaper_found: ClassVar[Signal] = Signal(WallpaperInfo)
     scan_complete: ClassVar[Signal] = Signal(int)   # total count
     scan_error: ClassVar[Signal] = Signal(str)
 
-    def __init__(self, directories: list[Path]) -> None:
+    def __init__(
+        self, directories: list[Path], arrivals: Arrivals, order: Callable[[WallpaperInfo], tuple],
+        quiet: float | None,
+    ) -> None:
         super().__init__()
         self._directories = directories
+        self._arrivals = arrivals
+        self._order = order
+        self._quiet = quiet
+        # The folders that were looked in, and wallpapers that aren't complete yet.
+        self.looked_in: list[Path] = []
+        self.unfinished: list[Path] = []
 
     def run(self) -> None:
-        """Scan directories and emit :attr:`wallpaper_found` for each hit."""
-        count = 0
+        """Emit :attr:`wallpaper_found` for each wallpaper."""
+        found: list[WallpaperInfo] = []
         for directory in self._directories:
-            if not directory.exists():
-                continue
             try:
-                count += self._scan_directory(directory)
-            except PermissionError as exc:
+                self._look_in(directory, found)
+            except OSError as exc:
                 self.scan_error.emit(str(exc))
-        self.scan_complete.emit(count)
+        for info in sorted(found, key=self._order):
+            self.wallpaper_found.emit(info)
+        self.scan_complete.emit(len(found))
 
-    def _scan_directory(self, root: Path) -> int:
-        """Recursively scan *root*; returns number of wallpapers found."""
-        found = 0
-        try:
-            entries = list(root.iterdir())
-        except PermissionError:
-            return 0
-
+    def _look_in(self, root: Path, found: list[WallpaperInfo], deeper: bool = True) -> None:
+        entries = list(root.iterdir())
+        self.looked_in.append(root)
         for entry in entries:
-            if entry.is_file():
-                info = _classify_file(entry)
-                if info:
-                    self.wallpaper_found.emit(info)
-                    found += 1
-            elif entry.is_dir():
-                info = _classify_directory(entry)
-                if info:
-                    self.wallpaper_found.emit(info)
-                    found += 1
+            try:
+                if entry.is_file():
+                    info = _classify_file(entry)
+                elif entry.is_dir():
+                    info = _classify_directory(entry)
+                    if info is None and deeper:
+                        # Only one extra level to avoid scanning deep trees.
+                        with contextlib.suppress(PermissionError):
+                            self._look_in(entry, found, deeper=False)
                 else:
-                    # Recurse only one extra level to avoid scanning deep trees.
-                    found += self._scan_directory(entry)
+                    continue
+            except OSError as exc:  # just being deleted
+                logger.info("Can't read %s: %s", entry, exc)
+                continue
+            if info is None:
+                continue
+            arrived = self._arrivals.date(info.path)
+            if arrived is None and not steam.is_complete(entry, self._quiet):
+                self.unfinished.append(entry)
+                continue
+            info.arrived = arrival_of(info.path) if arrived is None else arrived
+            found.append(info)
 
-        return found
+
+def _in_order(info: WallpaperInfo, by: str, used: dict[str, float]) -> tuple:
+    """Sorts wallpapers *by* one of :data:`~mural.core.library.SORTS`."""
+    # w2 before w10
+    name = [(0, int(part), "") if part.isdecimal() else (1, 0, part)
+            for part in _DIGITS.split(info.name.strip().casefold()) if part]
+    if by == "name":
+        return name, info.path
+    newest = (-info.arrived, name, info.path)
+    return (-used.get(wallpaper_key(info.path), 0), *newest) if by == "used" else newest
 
 
 def _picture_of(path: Path) -> str | None:
@@ -376,6 +409,8 @@ class _CardGrid(QWidget):
         self._layout.setContentsMargins(0, 0, 0, 0)
         self._layout.setSpacing(_CARD_SPACING)
         self._current_cols = 0
+        self._place: list[str] | None = None
+        self._place_offset = 0
 
         # Single timer coalesces rapid add_card() calls and resize events.
         self._relayout_timer = QTimer(self)
@@ -383,16 +418,62 @@ class _CardGrid(QWidget):
         self._relayout_timer.setInterval(50)
         self._relayout_timer.timeout.connect(self._relayout)
 
-    def add_card(self, card: WallpaperCard) -> None:
-        """Append *card* and schedule a deferred re-flow."""
+    def add_card(self, card: WallpaperCard, at: int | None = None) -> None:
+        """Put *card* in place *at*, or last, and schedule a deferred re-flow."""
+        at = len(self._cards) if at is None else at
         card.setParent(self)
         card.hide()  # hidden until _relayout() places it
-        self._cards.append(card)
-        self._keys.add(card)
+        self._keep_place()
+        self._cards.insert(at, card)
+        self._keys.add(card, at)
         self._relayout_timer.start()
+
+    def remove_card(self, card: WallpaperCard) -> None:
+        """Take *card* out and schedule a deferred re-flow."""
+        self._keep_place()
+        self._keys.remove(card)
+        self._cards.remove(card)
+        card.setParent(None)  # type: ignore[arg-type]
+        card.deleteLater()
+        self._relayout_timer.start()
+
+    def _scroll_bar(self) -> QScrollBar | None:
+        viewport = self.parentWidget()
+        area = viewport.parentWidget() if viewport else None
+        return area.verticalScrollBar() if isinstance(area, QScrollArea) else None
+
+    def _keep_place(self) -> None:
+        """Note what is at the top of the view, to find it there again after the next re-flow."""
+        bar = self._scroll_bar()
+        if self._place is not None or bar is None or not self._current_cols:
+            return
+        first = bar.value() // (card_height() + _CARD_SPACING) * self._current_cols
+        # Several, because some may be gone. At the very top, what's new may appear.
+        self._place = [card.info.path for card in self._cards[first:]] if bar.value() else []
+        self._place_offset = bar.value() % (card_height() + _CARD_SPACING)
+
+    def _find_place(self, cols: int) -> None:
+        place, self._place = self._place, None
+        bar = self._scroll_bar()
+        if not place or bar is None:
+            return
+        at = {card.info.path: i for i, card in enumerate(self._cards)}
+        first = next((at[path] for path in place if path in at), None)
+        if first is None:
+            return
+        # The scroll area only learns the new height from this.
+        self._layout.activate()
+        QCoreApplication.sendPostedEvents(self, QEvent.Type.LayoutRequest)
+        bar.setValue(first // cols * (card_height() + _CARD_SPACING) + self._place_offset)
+
+    def go_to_top(self) -> None:
+        self._place = []
+        if (bar := self._scroll_bar()) is not None:
+            bar.setValue(0)
 
     def clear_cards(self) -> None:
         """Remove all cards from the grid."""
+        self._keep_place()
         self._keys.clear()
         for card in self._cards:
             card.setParent(None)  # type: ignore[arg-type]
@@ -449,6 +530,8 @@ class _CardGrid(QWidget):
         raw_w = vp.width() if vp is not None else self.width()
         available = max(raw_w, _CARD_W + _CARD_SPACING)
         cols = max(2, (available + _CARD_SPACING) // (_CARD_W + _CARD_SPACING))
+        if cols != self._current_cols:
+            self._keep_place()
         self._current_cols = cols
 
         # Reparent every card to self BEFORE destroying row widgets.
@@ -484,6 +567,7 @@ class _CardGrid(QWidget):
         # Moving a card to another row takes the keyboard away from it.
         if focused is not None:
             focused.setFocus(Qt.FocusReason.OtherFocusReason)
+        self._find_place(cols)
         self._keys.come_back()
 
 
@@ -506,6 +590,8 @@ class LibraryTab(QWidget):
     add_to_playlist_requested: ClassVar[Signal] = Signal(WallpaperInfo)
     # A wallpaper has another picture.
     thumbnail_changed: ClassVar[Signal] = Signal(WallpaperInfo)
+    # A wallpaper is no longer installed.
+    wallpaper_gone: ClassVar[Signal] = Signal(str)
     # Other wallpapers may be hidden now.
     ratings_changed: ClassVar[Signal] = Signal()
 
@@ -514,7 +600,10 @@ class LibraryTab(QWidget):
         self._state = LibraryState()
         self._ratings = ratings.Ratings(self._state)
         self._only_favourites = False
+        self._arrivals = Arrivals()
+        self._used = used.used()
         self._all_infos: list[WallpaperInfo] = []
+        self._known: dict[str, WallpaperInfo] = {}
         self._visible_cards: list[WallpaperCard] = []
         # The selected wallpapers, and the one the details are about.
         self._marked: set[str] = set()
@@ -530,8 +619,15 @@ class LibraryTab(QWidget):
         self.thumbnails.failed.connect(self._on_thumbnail_failed)
         self._scanning: bool = False
         self._scan_again = False
-        self._seen_paths: set[str] = set()
-        self._seen_real_paths: set[str] = set()
+        # What this scan found, and what it did to the library
+        self._found: set[str] = set()
+        self._found_real: set[str] = set()
+        self._doubles = False
+        self._came = self._went = self._updated = 0
+        self._asked = False
+        self._just_added_folder = False
+        self._watch = LibraryWatch(self)
+        self._watch.changed.connect(self._start_scan)
         self._path_to_card: dict[str, WallpaperCard] = {}
         # Loading these takes seconds, so filtering uses them again.
         self._thumbnails: dict[str, QPixmap] = {}
@@ -551,6 +647,11 @@ class LibraryTab(QWidget):
         root.addLayout(self._build_toolbar())
         root.addLayout(self._build_second_toolbar())
         root.addWidget(self._build_tag_row_widget())
+
+        self._news = HiddenNews()
+        self._news.show_them.connect(self._clear_filters)
+        self._news.dismissed.connect(self._on_news_read)
+        root.addWidget(self._news)
 
         # Progress bar (hidden after scan completes)
         self._progress = QProgressBar()
@@ -626,14 +727,21 @@ class LibraryTab(QWidget):
         toolbar.addWidget(self._btn_favourites)
 
         toolbar.addWidget(self._build_rating_button())
+        toolbar.addWidget(self._build_sort_button())
 
         toolbar.addStretch()
+
+        refresh_btn = QPushButton("Refresh")
+        refresh_btn.setMinimumHeight(30)
+        refresh_btn.setToolTip("Look for new and removed wallpapers now (Ctrl+R)")
+        refresh_btn.clicked.connect(self.refresh)
+        toolbar.addWidget(refresh_btn)
 
         workshop_btn = QPushButton("Workshop")
         workshop_btn.setMinimumHeight(30)
         workshop_btn.setToolTip(
             "Find new wallpapers in the Steam Workshop.\n"
-            "Press Ctrl+R here when Steam has downloaded them."
+            "They appear here when Steam has downloaded them."
         )
         workshop_btn.clicked.connect(lambda: self.open_workshop())
         toolbar.addWidget(workshop_btn)
@@ -670,6 +778,42 @@ class LibraryTab(QWidget):
         self._name_rating_button()
         return self._btn_rating
 
+    def _build_sort_button(self) -> QPushButton:
+        """Build the button with the ways to sort."""
+        self._btn_sort = QPushButton()
+        self._btn_sort.setMinimumHeight(30)
+        self._btn_sort.setToolTip("Newest means when it arrived on this PC")
+        menu = QMenu(self._btn_sort)
+        self._sort_actions = QActionGroup(menu)
+        for key, name in SORTS.items():
+            action = menu.addAction(name)
+            action.setCheckable(True)
+            action.setData(key)
+            self._sort_actions.addAction(action)
+        self._sort_actions.triggered.connect(lambda action: self._sort_by(action.data()))
+        self._btn_sort.setMenu(menu)
+        self._name_sort_button()
+        return self._btn_sort
+
+    def _name_sort_button(self) -> None:
+        self._btn_sort.setText(f"Sort: {SORTS[self._state.sort]}")
+        for action in self._sort_actions.actions():
+            action.setChecked(action.data() == self._state.sort)
+
+    def _sort_by(self, sort: str) -> None:
+        """Sort the library another way, and remember it."""
+        try:
+            self._state.set_sort(sort)
+        except OSError as exc:
+            self._cannot_save(exc)
+        self._name_sort_button()
+        self._apply_filter()
+        self._grid.go_to_top()
+
+    def _order(self) -> Callable[[WallpaperInfo], tuple]:
+        by, used_at = self._state.sort, self._used
+        return lambda info: _in_order(info, by, used_at)
+
     def _build_tag_row_widget(self) -> QWidget:
         """Build the tag-chip filter row (hidden until the scan finds tags)."""
         self._tag_row_widget = QWidget()
@@ -702,47 +846,32 @@ class LibraryTab(QWidget):
     # ------------------------------------------------------------------
 
     def _start_scan(self) -> None:
-        """Begin a background scan of default + user-added directories."""
+        """Look for wallpapers in the background. What is shown stays until something is different."""
         if self._scanning:
             self._scan_again = True
             return
         self._scan_again = False
-        seen_dirs: set[str] = set()
-        dirs: list[Path] = []
-        for d in steam.workshop_folders() + extra_folders(self._state):
-            key = str(d)
-            if key not in seen_dirs:
-                seen_dirs.add(key)
-                dirs.append(d)
-        if self._scan_worker and self._scan_worker.isRunning():
-            self._scan_worker.quit()
-            self._scan_worker.wait()
-
-        self._grid.clear_cards()
-        self._all_infos.clear()
-        self._visible_cards.clear()
-        self._path_to_card.clear()
-        self._thumbnails.clear()
-        self._active_tags.clear()
-        self._tag_buttons.clear()
-        self._tag_row_widget.hide()
-        self._clear_btn.hide()
-        self._seen_paths.clear()
-        self._seen_real_paths.clear()
-
+        dirs = list(dict.fromkeys(steam.workshop_folders() + extra_folders(self._state)))
+        self._found.clear()
+        self._found_real.clear()
+        self._doubles = False
+        self._came = self._went = self._updated = 0
+        self._used = used.used()
+        self._scanning = True
+        if not self._all_infos and dirs:
+            self._pages.setCurrentIndex(0)
+            self._progress.show()
+            self._status_label.setText("Scanning…")
+        elif self._asked:
+            self._status_label.setText("Looking for wallpapers…")
         if not dirs:
-            self._progress.hide()
-            self._show_empty()
-            self._update_status()
+            self._scan_worker = None
+            self._on_scan_complete(0)
             return
 
-        self._scanning = True
-        self._pages.setCurrentIndex(0)
-
-        self._progress.show()
-        self._status_label.setText("Scanning…")
-
-        self._scan_worker = _LibraryScanWorker(dirs)
+        # Whoever has just added a folder wants to see it at once.
+        quiet = 0 if self._arrivals.first_time or self._just_added_folder else None
+        self._scan_worker = _LibraryScanWorker(dirs, self._arrivals, self._order(), quiet)
         self._scan_worker.wallpaper_found.connect(self._on_wallpaper_found)
         self._scan_worker.scan_complete.connect(self._on_scan_complete)
         self._scan_worker.scan_error.connect(
@@ -751,34 +880,89 @@ class LibraryTab(QWidget):
         self._scan_worker.start()
 
     def _on_wallpaper_found(self, info: WallpaperInfo) -> None:
-        """Add a discovered wallpaper to the grid (called from main thread via signal)."""
-        if info.path in self._seen_paths:
+        """Add a wallpaper, or what has changed about it (called from main thread via signal)."""
+        real = os.path.realpath(info.path)
+        known = self._known.get(info.path)
+        if real in self._found_real:
+            self._doubles = True
             return
-        try:
-            real_path = str(Path(info.path).resolve())
-        except OSError:
-            real_path = info.path
-        if real_path in self._seen_real_paths:
+        self._found.add(info.path)
+        self._found_real.add(real)
+        if known is not None:
+            self._update_info(known, info)
             return
-        self._seen_paths.add(info.path)
-        self._seen_real_paths.add(real_path)
         self._rate(info)
+        self._arrivals.add(info.path, info.arrived, new=not (self._arrivals.first_time or self._just_added_folder))
+        info.is_new = self._arrivals.is_new(info.path)
+        self._came += 1
         self._all_infos.append(info)
+        self._known[info.path] = info
         if self._matches_filter(info):
             self._add_card(info)
 
-    def _on_scan_complete(self, total: int) -> None:
-        """Hide the progress bar, rebuild tag chips, and update the status label."""
+    def _update_info(self, known: WallpaperInfo, now: WallpaperInfo) -> None:
+        """Take over what an update of the wallpaper has changed."""
+        for name in ("rating", "rating_source", "arrived", "is_new"):
+            setattr(now, name, getattr(known, name))
+        if known == now:
+            return
+        self._updated += 1
+        for one in fields(WallpaperInfo):
+            setattr(known, one.name, getattr(now, one.name))
+        self._show_picture_again(known)
+        card = self._path_to_card.get(known.path)
+        if card is not None:
+            card.show_changes()
+
+    def _remove(self, path: str) -> None:
+        """Take a wallpaper out that is no longer installed."""
+        self._went += 1
+        self._all_infos.remove(self._known.pop(path))
+        self._thumbnails.pop(path, None)
+        self._marked.discard(path)
+        card = self._path_to_card.pop(path, None)
+        if card is not None:
+            self._visible_cards.remove(card)
+            self._grid.remove_card(card)
+        self.wallpaper_gone.emit(path)
+
+    def _on_scan_complete(self, _total: int) -> None:
+        """Remove what is gone, and say what has changed."""
+        worker = self._scan_worker
+        first = self._arrivals.first_time
         self._scanning = False
+        for path in [path for path in self._known if path not in self._found]:
+            self._remove(path)
+        if self._went and self._doubles:
+            self._scan_again = True  # the same wallpaper may still be somewhere else
+        looked_in = worker.looked_in if worker else []
+        self._arrivals.forget_others(self._found, looked_in)
+        if self._all_infos or not first:
+            self._arrivals.save()
+        self._watch.watch(looked_in)
+        self._watch.wait_for(worker.unfinished if worker else [])
         if self._scan_again:
             self._start_scan()
             return
+        self._just_added_folder = False
         self._progress.hide()
         self._show_empty()
-        self._rebuild_tag_row()
+        if self._came or self._went or self._updated:
+            self._rebuild_tag_row()
+            self._show_marks()
+            self._start_thumbnail_generation()
         self._update_status()
-        self._start_thumbnail_generation()
+        self._say_what_changed(first)
         self.ask_steam_for_ratings()
+
+    def _say_what_changed(self, first: bool) -> None:
+        asked, self._asked = self._asked, False
+        what = [f"{count} {word}" for count, word in (
+            (self._came, "new"), (self._updated, "updated"), (self._went, "removed")) if count]
+        # At the start, all of them have come.
+        if first or self._came == len(self._all_infos) or not (what or asked):
+            return
+        self._status_label.setText(f"{self._status_label.text()} ({', '.join(what) or 'nothing has changed'})")
 
     def _show_empty(self) -> None:
         """Explain an empty library instead of showing a blank page."""
@@ -805,20 +989,21 @@ class LibraryTab(QWidget):
 
     def _on_thumbnail_made(self, wallpaper: str, picture: str) -> None:
         """Show a new picture on the card and in the details."""
-        for info in self._all_infos:
-            if info.path == wallpaper:
-                break
-        else:
+        info = self._known.get(wallpaper)
+        if info is None:
             return
         info.thumbnail_path = picture
-        self._thumbnails.pop(wallpaper, None)
-        card = self._path_to_card.get(wallpaper)
+        self._show_picture_again(info)
+        self._update_status()
+
+    def _show_picture_again(self, info: WallpaperInfo) -> None:
+        self._thumbnails.pop(info.path, None)
+        card = self._path_to_card.get(info.path)
         if card is not None:
             card.reload_thumbnail()
             if card.thumbnail is not None:
-                self._thumbnails[wallpaper] = card.thumbnail
+                self._thumbnails[info.path] = card.thumbnail
         self.thumbnail_changed.emit(info)
-        self._update_status()
 
     def _on_thumbnail_failed(self, _wallpaper: str, why: str) -> None:
         self._update_status()
@@ -959,9 +1144,10 @@ class LibraryTab(QWidget):
         self._visible_cards.clear()
         self._path_to_card.clear()  # these cards are about to be deleted
 
+        self._all_infos.sort(key=self._order())
         for info in self._all_infos:
             if self._matches_filter(info):
-                self._add_card(info)
+                self._add_card(info, last=True)
 
         # Nothing may happen to wallpapers that can't be seen.
         self._marked &= set(self._path_to_card)
@@ -992,8 +1178,8 @@ class LibraryTab(QWidget):
     # Card management
     # ------------------------------------------------------------------
 
-    def _add_card(self, info: WallpaperInfo) -> None:
-        """Create a card for *info* and add it to the grid."""
+    def _add_card(self, info: WallpaperInfo, last: bool = False) -> None:
+        """Create a card for *info* and add it to the grid where it belongs, or *last*."""
         card = WallpaperCard(
             info,
             favourite=self._state.is_favourite(info.path),
@@ -1009,8 +1195,11 @@ class LibraryTab(QWidget):
         card.mark_requested.connect(self._on_mark_requested)
         card.rating_requested.connect(self._on_rating_requested)
         card.new_thumbnail_requested.connect(self._on_new_thumbnail_requested)
-        self._grid.add_card(card)
-        self._visible_cards.append(card)
+        at, order = len(self._visible_cards), self._order()
+        if not last and at and order(info) < order(self._visible_cards[-1].info):
+            at = bisect.bisect(self._visible_cards, order(info), key=lambda card: order(card.info))
+        self._grid.add_card(card, at)
+        self._visible_cards.insert(at, card)
         self._path_to_card[info.path] = card
 
     def _on_favourite_changed(self, info: WallpaperInfo, favourite: bool) -> None:
@@ -1045,8 +1234,27 @@ class LibraryTab(QWidget):
     def _on_card_selected(self, info: WallpaperInfo) -> None:
         """Update selection state and forward the signal."""
         self._marked, self._chosen = {info.path}, info.path
+        self._see(info)
         self._show_marks()
         self.wallpaper_selected.emit(info)
+
+    def _see(self, info: WallpaperInfo) -> None:
+        """*info* isn't new any more."""
+        if info.is_new:
+            info.is_new = False
+            self._arrivals.set_seen(info.path)
+            if info.path in self._path_to_card:
+                self._path_to_card[info.path].show_changes()
+            self._update_status()
+
+    def _hidden_news(self) -> list[WallpaperInfo]:
+        """New wallpapers that aren't shown, unless somebody has read that."""
+        return [info for info in self._all_infos
+                if info.is_new and info.path not in self._path_to_card and not self._arrivals.is_told(info.path)]
+
+    def _on_news_read(self) -> None:
+        self._arrivals.set_told(info.path for info in self._hidden_news())
+        self._update_status()
 
     def _show_marks(self) -> None:
         for path, card in self._path_to_card.items():
@@ -1061,6 +1269,7 @@ class LibraryTab(QWidget):
         else:
             self._marked ^= {info.path}
             self._chosen = info.path
+            self._see(info)
         self._show_marks()
         self._update_status()
 
@@ -1150,6 +1359,7 @@ class LibraryTab(QWidget):
             self._cannot_save(exc)
             return
         if self._state.folders != before:
+            self._just_added_folder = True  # nobody needs to be told what is in it
             self._start_scan()
 
     # ------------------------------------------------------------------
@@ -1157,15 +1367,23 @@ class LibraryTab(QWidget):
     # ------------------------------------------------------------------
 
     def _update_status(self) -> None:
+        hidden_news = self._hidden_news()
+        by_rating = sorted({info.rating for info in hidden_news if info.rating in self._state.hidden_ratings})
+        self._news.tell(
+            sum(info.rating in by_rating for info in hidden_news), by_rating,
+            sum(info.rating not in by_rating for info in hidden_news),
+        )
         if len(self._marked) > 1:
             self._status_label.setText(f"{len(self._marked)} wallpapers selected. Right-click one of them to rate them all.")
             return
         shown = len(self._visible_cards)
         total = len(self._all_infos)
+        count_new = sum(card.info.is_new for card in self._visible_cards)
+        new = f", {count_new} new" if count_new else ""
         if shown == total:
-            self._status_label.setText(f"{total} wallpaper{'s' if total != 1 else ''}")
+            self._status_label.setText(f"{total} wallpaper{'s' if total != 1 else ''}{new}")
         else:
-            text = f"{shown} of {total} wallpapers"
+            text = f"{shown} of {total} wallpapers{new}"
             hidden = sum(info.rating in self._state.hidden_ratings for info in self._all_infos)
             if hidden:
                 text += f" ({hidden} hidden by age rating)"
@@ -1181,7 +1399,8 @@ class LibraryTab(QWidget):
         self._grid.schedule_relayout()
 
     def refresh(self) -> None:
-        """Re-scan all directories (called by the main window's refresh action)."""
+        """Look for wallpapers because somebody asked for it."""
+        self._asked = True
         self._start_scan()
 
     def refresh_card_indicators(self, path: str) -> None:

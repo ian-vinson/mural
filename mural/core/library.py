@@ -33,6 +33,8 @@ LIBRARY_FILE = Path("~/.config/mural/library.json").expanduser()
 VERSION = 1
 
 UNRATED = "Unrated"
+# How the library can be sorted
+SORTS = {"newest": "Newest first", "name": "Name", "used": "Recently used"}
 RATINGS = ("Everyone", "Questionable", "Mature", UNRATED)
 
 
@@ -53,6 +55,7 @@ class LibraryState:
         self._hidden: set[str] = set()
         self._folders: list[str] = []
         self._ratings: dict[str, str] = {}
+        self._sort = "newest"
         self._rest: dict[str, Any] = {}
         self._readable = True
         self._load()
@@ -74,6 +77,7 @@ class LibraryState:
         self._folders = [f for f in _list(data.get("folders")) if isinstance(f, str) and f]
         ratings = data.get("ratings")
         self._ratings = {p: r for p, r in ratings.items() if r in RATINGS} if isinstance(ratings, dict) else {}
+        self._sort = data["sort"] if data.get("sort") in SORTS else "newest"
         self._rest = data
 
     def _save(self) -> None:
@@ -90,6 +94,7 @@ class LibraryState:
             "hidden_ratings": [r for r in RATINGS if r in self._hidden],
             "folders": self._folders,
             "ratings": dict(sorted(self._ratings.items())),
+            "sort": self._sort,
         }
         handle, name = tempfile.mkstemp(dir=LIBRARY_FILE.parent, prefix=LIBRARY_FILE.name)
         try:
@@ -126,6 +131,20 @@ class LibraryState:
             self._save()
         except OSError:
             self._hidden = before
+            raise
+
+    @property
+    def sort(self) -> str:
+        """One of :data:`SORTS`."""
+        return self._sort
+
+    def set_sort(self, sort: str) -> None:
+        """Remember how the library is sorted."""
+        before, self._sort = self._sort, sort
+        try:
+            self._save()
+        except OSError:
+            self._sort = before
             raise
 
     def rating(self, wallpaper: str) -> str:

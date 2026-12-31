@@ -10,6 +10,8 @@ from __future__ import annotations
 import logging
 import os
 import re
+import time
+from functools import lru_cache
 from pathlib import Path
 
 logger = logging.getLogger(__name__)
@@ -65,3 +67,44 @@ def workshop_folders() -> list[Path]:
     """The folders with wallpapers from the Workshop."""
     folders = (library / "steamapps" / "workshop" / "content" / APP_ID for library in libraries())
     return [folder for folder in folders if folder.is_dir()]
+
+
+# A file that hasn't changed for this long is taken for finished if nothing else says so.
+QUIET_SECONDS = 10
+
+_INSTALLED = re.compile(r'"WorkshopItemsInstalled"\s*\{(.*?)\n\t\}', re.DOTALL)
+
+
+def is_complete(wallpaper: Path, quiet: float | None = None) -> bool:
+    """Whether *wallpaper* isn't being downloaded or copied right now.
+
+    If Steam doesn't tell, its files must not have changed for *quiet* seconds, or :data:`QUIET_SECONDS`.
+    """
+    if wallpaper.parent.name == APP_ID:
+        workshop = wallpaper.parent.parent.parent
+        if (workshop / "downloads" / APP_ID / wallpaper.name).exists():
+            return False
+        if wallpaper.name in _installed(workshop / f"appworkshop_{APP_ID}.acf"):
+            return True
+    try:
+        files = [wallpaper, *(wallpaper.iterdir() if wallpaper.is_dir() else ())]
+        # Not the time of the content: that can be copied from elsewhere.
+        latest = max(file.stat().st_ctime for file in files)
+    except (OSError, ValueError):
+        return False
+    return not 0 <= time.time() - latest < (QUIET_SECONDS if quiet is None else quiet)
+
+
+def _installed(file: Path) -> frozenset[str]:
+    """The Workshop items Steam has installed completely."""
+    try:
+        stat = file.stat()
+        return _read_installed(file, stat.st_mtime_ns, stat.st_size)
+    except OSError:
+        return frozenset()
+
+
+@lru_cache(maxsize=4)
+def _read_installed(file: Path, _changed: int, _size: int) -> frozenset[str]:
+    found = _INSTALLED.search(file.read_text(encoding="utf-8", errors="replace"))
+    return frozenset(re.findall(r'^\t\t"(\d+)"', found[1], re.MULTILINE)) if found else frozenset()

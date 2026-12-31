@@ -41,6 +41,10 @@ All notable changes to Mural are documented here.
 - Clear thumbnails: of an animated preview, the clearest picture instead of the first, which is often black. Without a
   usable preview the engine draws the wallpaper, without a window or sound, and not while something is fullscreen.
   "Make New Thumbnail" in the right-click menu asks for one. This needs an engine with `--window-hidden`.
+- The library can be sorted by arrival on this PC (newest first), name or last use, and has a Refresh button.
+- New, updated and removed Workshop wallpapers are noticed while Mural is open, when Steam is done with them. New ones
+  are marked until you select them, and a line says so if a filter or age rating hides them.
+- Fixed: refreshing the library built all of it again and lost the place and the selection.
 - Fixed: playlists, automation, the schedule and KDE Activities showed wallpapers whose age rating is hidden.
 - Moving between wallpapers with the arrow keys; Enter shows one, Space selects it.
 - The window tells in words whether wallpapers are running, stopped or paused.

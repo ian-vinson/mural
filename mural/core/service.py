@@ -59,7 +59,7 @@ from mural.backend import quality, steam, transitions
 from mural.backend.discovery import DiscoveryResult, discover, find_lwe_binary
 from mural.backend.runner import RUNTIME_DIR, BackendRunner, WallpaperAssignment
 from mural.config import config as _cfg, DOWNLOAD_DIR
-from mural.core import automation, login_screen, ratings, shortcuts, wallpapers
+from mural.core import automation, login_screen, ratings, shortcuts, used, wallpapers
 from mural.core.automation import Rule, RuleStore, Watch
 from mural.core.theming import Theming
 from mural.core.library import LibraryState, extra_folders
@@ -525,8 +525,11 @@ class MuralCoreService(IMuralCore):
         before, self._matched = self._matched or {}, shown
         primary = self._monitor_manager.primary_monitor()
         main = primary.name if primary and primary.name in shown else next(iter(shown), "")
+        new = {monitor: path for monitor, path in shown.items() if before.get(monitor) != path}
+        if new and not starting:
+            used.remember(new.values())
         for monitor, path in shown.items():
-            if before.get(monitor) != path:
+            if monitor in new:
                 self._theming.changed(path, main_monitor=monitor == main, starting=starting)
 
     def _main_wallpaper(self) -> str:

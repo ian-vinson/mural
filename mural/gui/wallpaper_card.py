@@ -103,6 +103,8 @@ class WallpaperInfo:
         description: Long-form description from project.json, or ``""``.
         rating: Age rating, one of :data:`mural.core.library.RATINGS`.
         rating_source: Where that comes from, in words.
+        arrived: When it came to this PC, in seconds since 1970.
+        is_new: Whether nobody has selected it since then.
     """
 
     name: str
@@ -118,6 +120,8 @@ class WallpaperInfo:
     description: str = ""
     rating: str = UNRATED
     rating_source: str = ""
+    arrived: float = 0
+    is_new: bool = False
     aspect_mismatch: bool = False
     compatibility_warning: str = ""
 
@@ -170,11 +174,23 @@ class CardKeys(QObject):
         self._select.setInterval(150)
         self._select.timeout.connect(self._select_here)
 
-    def add(self, card: WallpaperCard) -> None:
+    def add(self, card: WallpaperCard, at: int | None = None) -> None:
         card.keys = self
-        self._cards.append(card)
+        self._cards.insert(len(self._cards) if at is None else at, card)
         if self._here is None:
             self.arrived(card)
+
+    def remove(self, card: WallpaperCard) -> None:
+        """Forget *card*. If the keyboard was on it, it goes to the next one."""
+        at = self._cards.index(card)
+        if card.hasFocus():
+            self._left_at = at
+        card.keys = None
+        del self._cards[at]
+        if self._here is card:
+            self._here = None
+            if self._cards:
+                self.arrived(self._cards[min(at, len(self._cards) - 1)])
 
     def clear(self) -> None:
         """Forget the cards, but not where the keyboard was, for :meth:`come_back`."""
@@ -282,7 +298,7 @@ class WallpaperCard(QWidget):
 
         self.setFixedSize(_CARD_W, card_height())
         self.setFocusPolicy(Qt.FocusPolicy.ClickFocus)
-        self.setAccessibleName(f"{info.name}, {info.type_label().lower()}")
+        self._name_for_screen_readers()
         self.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed)
         self.setCursor(Qt.CursorShape.PointingHandCursor)
         self.setMouseTracking(True)
@@ -327,6 +343,15 @@ class WallpaperCard(QWidget):
         if self._favourite is not None and self._favourite != favourite:
             self._favourite = favourite
             self.update()
+
+    def show_changes(self) -> None:
+        """The wallpaper's data has changed."""
+        self._name_for_screen_readers()
+        self.refresh_indicators()
+
+    def _name_for_screen_readers(self) -> None:
+        new = ", new" if self._info.is_new else ""
+        self.setAccessibleName(f"{self._info.name}, {self._info.type_label().lower()}{new}")
 
     def refresh_indicators(self) -> None:
         """Recompute disk-backed indicators and repaint the card."""
@@ -373,7 +398,9 @@ class WallpaperCard(QWidget):
 
         self._draw_type_badge(painter)
 
-        if self._info.compatibility_warning:
+        if self._info.is_new:
+            self._draw_new_badge(painter)
+        elif self._info.compatibility_warning:
             self._draw_compat_badge(painter)
 
         if self._has_props:
@@ -463,6 +490,20 @@ class WallpaperCard(QWidget):
         p.fillPath(badge_path, QColor(220, 140, 0, 64))
         p.setPen(QColor("#FFA500"))
         p.drawText(_BADGE_MARGIN + pad_x, _BADGE_MARGIN + pad_y, text_w, fm.height(), 0, label)
+
+    def _draw_new_badge(self, p: QPainter) -> None:
+        """Say in the top-left corner that nobody has selected this wallpaper yet."""
+        font = QFont()
+        font.setPixelSize(10)
+        font.setBold(True)
+        p.setFont(font)
+        fm = QFontMetrics(font)
+        shown = QRect(_BADGE_MARGIN, _BADGE_MARGIN, fm.horizontalAdvance("NEW") + 12, fm.height() + 6)
+        background = QPainterPath()
+        background.addRoundedRect(shown, 3, 3)
+        p.fillPath(background, QColor("#FFD54F"))
+        p.setPen(QColor("#2B2100"))
+        p.drawText(shown, Qt.AlignmentFlag.AlignCenter, "NEW")
 
     def _draw_type_badge(self, p: QPainter) -> None:
         """Draw the coloured type badge in the top-right corner."""

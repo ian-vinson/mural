@@ -19,7 +19,7 @@ from PySide6.QtCore import Qt  # noqa: E402
 from PySide6.QtWidgets import QApplication, QMessageBox  # noqa: E402
 
 from mural.backend.runner import BackendRunner  # noqa: E402
-from mural.core import automation, library, options, playlist, profiles, service  # noqa: E402
+from mural.core import automation, library, options, playlist, profiles, service, used  # noqa: E402
 from mural.core.automation import QUIET_SECONDS, Rule, RuleStore, Watch, names_of_players  # noqa: E402
 from mural.core.monitor_manager import MonitorManager  # noqa: E402
 from mural.core.options import WallpaperOptions  # noqa: E402
@@ -270,6 +270,18 @@ def test_colours_follow_every_change(tmp_path):
     assert core._theming.asked == [("3", False, False)]
     assert core.SetWallpaper("A", str(tmp_path / "1"))  # the same again, for a tool that failed
     assert core._theming.asked[1:] == [("1", True, False)]
+
+
+def test_notes_when_a_wallpaper_is_used(tmp_path):
+    core = _service(tmp_path)
+    core._runner = type("Runner", (), {"paused": False, "resume": lambda s: None, "start": lambda s, a: None})()
+    core._apply_all()
+    assert not used.used()  # it was used before, nobody knows since when
+    core.SetWallpaper("A", str(tmp_path / "4"))
+    assert list(used.used()) == [str(tmp_path / "4")]
+    RUNNING.add("steam")
+    _set(core, _rule(target=str(tmp_path / "3"), monitors=["B"]))  # also if a rule does it
+    assert set(used.used()) == {str(tmp_path / "3"), str(tmp_path / "4")}
 
 
 def test_colours_go_back_with_a_wallpaper_that_fails(tmp_path, monkeypatch):
