@@ -50,6 +50,7 @@ from PySide6.QtWidgets import (
     QPushButton,
     QScrollArea,
     QSizePolicy,
+    QStackedWidget,
     QVBoxLayout,
     QWidget,
     QWidgetAction,
@@ -58,6 +59,7 @@ from PySide6.QtWidgets import (
 from shiboken6 import isValid
 
 from mural.core.library import RATINGS, UNRATED, LibraryState, extra_folders, rating_name
+from mural.gui.notices import EmptyLibrary
 from mural.gui.wallpaper_card import WallpaperCard, WallpaperInfo
 from mural.gui.workers import Worker
 from mural.utils import workshop
@@ -605,7 +607,16 @@ class LibraryTab(QWidget):
         scroll.setWidgetResizable(True)
         scroll.setFrameShape(QFrame.Shape.NoFrame)
         scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
-        root.addWidget(scroll, 1)
+
+        self._empty = EmptyLibrary()
+        self._empty.add_folder.connect(self._add_folder)
+        self._empty.open_workshop.connect(self._open_workshop)
+        self._empty.check_again.connect(self.refresh)
+
+        self._pages = QStackedWidget()
+        self._pages.addWidget(scroll)
+        self._pages.addWidget(self._empty)
+        root.addWidget(self._pages, 1)
 
         # Status bar
         self._status_label = QLabel("Scanning…")
@@ -760,13 +771,13 @@ class LibraryTab(QWidget):
         self._seen_real_paths.clear()
 
         if not dirs:
-            self._status_label.setText(
-                "No wallpaper directories found. Click 'Folders' to add one."
-            )
             self._progress.hide()
+            self._show_empty()
+            self._update_status()
             return
 
         self._scanning = True
+        self._pages.setCurrentIndex(0)
 
         self._progress.show()
         self._status_label.setText("Scanning…")
@@ -802,9 +813,17 @@ class LibraryTab(QWidget):
             self._start_scan()
             return
         self._progress.hide()
+        self._show_empty()
         self._rebuild_tag_row()
         self._update_status()
         self._start_thumbnail_generation()
+
+    def _show_empty(self) -> None:
+        """Explain an empty library instead of showing a blank page."""
+        empty = not self._all_infos
+        if empty:
+            self._empty.explain(_STEAM_ROOTS, self._state.folders)
+        self._pages.setCurrentIndex(1 if empty else 0)
 
     def _start_thumbnail_generation(self) -> None:
         """Start a background thread to generate thumbnails for wallpapers that lack one."""

@@ -84,6 +84,7 @@ from mural.core import options
 from mural.gui.fade_overlay import FadeOverlay
 from mural.gui.library_tab import LibraryTab
 from mural.gui.monitors_dialog import MonitorsDialog
+from mural.gui.notices import ENGINE_MISSING, EngineNotice
 from mural.gui.options_panel import OptionsPanel, PositionPreview
 from mural.gui.preview_run import PreviewRun
 from mural.gui.platform_tab import PlatformTab
@@ -531,8 +532,7 @@ class _PreviewPanel(QWidget):
         from mural.backend.discovery import find_lwe_binary
         binary = find_lwe_binary()
         if not binary:
-            QMessageBox.warning(self, "Not Found",
-                                "linux-wallpaperengine binary not found.")
+            QMessageBox.warning(self, "Engine Missing", ENGINE_MISSING)
             return
         window = ["--window", "0x0x1280x720"]
         if "--window-title" in self._engine.get("options", ()):
@@ -794,14 +794,8 @@ class _PreviewPanel(QWidget):
 
         def _do_set() -> None:
             try:
-                ok = change()
-                if not ok and not Path(path).exists():
-                    QMessageBox.warning(self, "Apply Failed",
-                                        "This wallpaper was deleted or moved.")
-                elif not ok:
-                    QMessageBox.warning(self, "Apply Failed",
-                                        "The Core Service could not apply the wallpaper.\n"
-                                        "Check that linux-wallpaperengine is installed.")
+                if not change():
+                    self.say_not_applied(path)
             except Exception as exc:
                 QMessageBox.critical(self, "D-Bus Error", str(exc))
 
@@ -810,6 +804,19 @@ class _PreviewPanel(QWidget):
         else:
             _do_set()
         self.applied.emit()
+
+    def say_not_applied(self, path: str) -> None:
+        """Say why the wallpaper at *path* couldn't be shown."""
+        why = "Mural couldn't show this wallpaper."
+        if not Path(path).exists():
+            why = "This wallpaper was deleted or moved."
+        else:
+            try:
+                if _engine_missing(json.loads(_read_status(self._core).get("engine", "{}"))):
+                    why = ENGINE_MISSING
+            except Exception:
+                logger.debug("Could not read the service's status", exc_info=True)
+        QMessageBox.warning(self, "Apply Failed", why)
 
     def _fill_arrange_menu(self) -> None:
         """Offer what can be done with the chosen monitor and each other one."""
@@ -955,6 +962,19 @@ def _size(resolution: str) -> QSize | None:
     return QSize(width, height)
 
 
+def _read_status(core: Any) -> dict[str, Any]:
+    """What the Core Service says about itself, as ordinary values."""
+    return {
+        key: value.unpack() if hasattr(value, "unpack") else value
+        for key, value in core.GetStatus().items()
+    }
+
+
+def _engine_missing(about: dict[str, Any]) -> bool:
+    """Whether the service has no engine, or its program is gone. *about* is what it said about it."""
+    return not about.get("path") or not discovery.is_program(Path(about["path"]))
+
+
 def _fmt_size(size_bytes: int) -> str:
     for unit in ("B", "KB", "MB", "GB"):
         if size_bytes < 1024:
@@ -1026,6 +1046,11 @@ class MainWindow(QMainWindow):
 
         # Custom tab bar
         root.addWidget(self._build_tab_bar())
+
+        self._engine_notice = EngineNotice()
+        self._engine_notice.choose.connect(self._choose_engine)
+        self._engine_notice.check_again.connect(self._look_for_engine)
+        root.addWidget(self._engine_notice)
 
         # Main splitter: left content | right preview
         self._splitter = QSplitter(Qt.Orientation.Horizontal)
@@ -1278,7 +1303,9 @@ class MainWindow(QMainWindow):
         if monitors:
             monitor = self._preview.selected_monitor() or monitors[0]
             try:
-                self._core.SetWallpaper(monitor, info.path, options.scaling(info.path, monitor))
+                if not self._core.SetWallpaper(monitor, info.path, options.scaling(info.path, monitor)):
+                    self._preview.say_not_applied(info.path)
+                    return
                 QTimer.singleShot(2500, self._update_status_bar)
                 self.statusBar().showMessage(
                     f"Applied '{info.name}' to {monitor}", 4000
@@ -1378,20 +1405,35 @@ class MainWindow(QMainWindow):
             self._shown_problem = problem
             self._status_bar_label.setText(problem or "Ready")
 
+    def _choose_engine(self) -> None:
+        problem = self._settings_tab.choose_engine()
+        if problem:
+            QMessageBox.warning(self, "Not an Engine", problem)
+        elif problem is not None:
+            self._look_for_engine()
+
+    def _look_for_engine(self) -> None:
+        """Let the service look for its engine again, and say so if it's still missing."""
+        try:
+            self._core.ApplySettings()
+        except Exception:
+            logger.debug("The service couldn't look for the engine", exc_info=True)
+        self._update_status_bar()
+        if self._engine_notice.isVisible():
+            self._engine_notice.show_missing(True, again=True)
+
     def _update_status_bar(self) -> None:
         """Poll the Core Service for status and update the indicator dot."""
         running = paused = False
         engine = ""
         if self._core:
             try:
-                status = {
-                    key: value.unpack() if hasattr(value, "unpack") else value
-                    for key, value in self._core.GetStatus().items()
-                }
+                status = _read_status(self._core)
                 running = bool(status.get("running", False))
                 paused = bool(status.get("paused", False))
                 about = json.loads(status.get("engine", "{}"))
                 discovery.remember_engine(about.get("path", ""))
+                self._engine_notice.show_missing(_engine_missing(about))
                 self._preview.set_engine(about)
                 engine = f"\nEngine: {about.get('name') or 'unknown'} {about.get('version', '')}"
                 self.pause_action.setEnabled(True)

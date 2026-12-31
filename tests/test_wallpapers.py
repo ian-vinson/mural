@@ -164,7 +164,7 @@ def test_added_folders_are_kept_and_can_be_removed(tmp_path):
     actions[0].trigger()
     assert _scanned(again) == ["b"]
     again._set_folders([])
-    assert _scanned(again) == [] and "Folders" in again._status_label.text()
+    assert _scanned(again) == [] and again._pages.currentWidget() is again._empty
     assert (tmp_path / "other" / "b").is_dir()
 
 

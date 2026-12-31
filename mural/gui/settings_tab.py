@@ -948,6 +948,23 @@ class SettingsTab(QWidget):
         if path:
             self._set_engine_path(path)
 
+    def choose_engine(self) -> str | None:
+        """Ask for the engine's program and use it, without saving other changes on this page.
+
+        Returns:
+            Why it can't be used, empty if it can, ``None`` if nothing was chosen.
+        """
+        path, _ = QFileDialog.getOpenFileName(self, "Choose the engine's program", str(Path.home()))
+        if not path:
+            return None
+        problem = engine_problem(Path(path))
+        if problem:
+            return problem
+        self._set_engine_path(path)
+        self._settings["engine_path"] = path
+        _save_settings({**_load_settings(), "engine_path": path})
+        return ""
+
     def _set_engine_path(self, path: str) -> None:
         self._engine_path_edit.setText(path)
         self._check_engine()
