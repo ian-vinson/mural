@@ -250,3 +250,33 @@ def test_scrolling_over_a_control_does_not_change_it(tmp_path):
     )
     QApplication.sendEvent(zoom.slider, event)
     assert zoom.value() == 100
+
+
+def test_only_the_first_things_are_shown_until_more_is_opened(tmp_path):
+    panel, _, _ = _panel(tmp_path, {"glow": {"type": "bool", "text": "Glow", "value": False, "order": 1}})
+    first = (panel.scaling, panel.numbers["speed"], panel.numbers["volume"])
+    others = (panel.numbers["zoom"], panel.border, panel.presets, _row(panel, "glow"))
+    assert all(control.isVisibleTo(panel) for control in first)
+    assert not any(control.isVisibleTo(panel) for control in others)
+    panel.more.click()
+    assert all(control.isVisibleTo(panel) for control in (*first, *others))
+    again, _, _ = _panel(tmp_path)
+    assert again.more.isChecked() and again.numbers["zoom"].isVisibleTo(again)
+    again.more.click()
+    assert not _panel(tmp_path)[0].more.isChecked()
+
+
+def test_more_has_a_mark_if_something_in_it_was_changed(tmp_path):
+    panel, preview, _ = _panel(tmp_path, {"glow": {"type": "bool", "text": "Glow", "value": False, "order": 1}})
+    panel.numbers["speed"].box.setValue(50)
+    assert panel.more.text() == "More", "speed isn't in there"
+    panel.numbers["hue"].box.setValue(20)
+    _row(panel, "glow").setChecked(True)
+    assert "2 changed" in panel.more.text()
+    preview.zoomed.emit(150.0)
+    assert "3 changed" in panel.more.text()
+    panel.flush()
+    assert "3 changed" in _panel(tmp_path, {"glow": {"type": "bool", "text": "Glow", "value": False}})[0].more.text()
+    panel.reset_display()
+    panel.reset_properties()
+    assert panel.more.text() == "More"

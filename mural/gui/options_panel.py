@@ -11,6 +11,7 @@ author provided. Changes are saved and shown while a control is being moved.
 
 from __future__ import annotations
 
+import logging
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any, ClassVar
@@ -31,6 +32,7 @@ from PySide6.QtWidgets import (
     QPushButton,
     QSizePolicy,
     QSlider,
+    QToolButton,
     QVBoxLayout,
     QWidget,
 )
@@ -40,9 +42,18 @@ from mural.core.options import WallpaperOptions
 from mural.gui import look
 from mural.gui.presets import PresetsButton
 from mural.gui.shortcut_button import ShortcutButton
+from mural.utils import saved
 from mural.utils.conditions import holds
 from mural.utils.placement import move, place
 from mural.utils.properties import Project, WallpaperProperty, parse_properties, resolve
+
+logger = logging.getLogger(__name__)
+
+# Whether "More" was left open
+PANEL_FILE = Path("~/.local/share/mural/panel.json").expanduser()
+PANEL_VERSION = 1
+# What is always there. Everything else is under "More".
+FIRST = ("scaling", "speed", "volume")
 
 # How long changes are collected before they are saved and shown.
 _DELAY_MS = 50
@@ -411,6 +422,40 @@ class PositionPreview(QWidget):
         self._move(way[0] * pixels, way[1] * pixels)
 
 
+class MoreButton(QToolButton):
+    """Opens and closes what's below it, remembers that, and says if something in there was changed."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.setCheckable(True)
+        self.setAutoRaise(True)
+        self.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextBesideIcon)
+        self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
+        self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
+        self.set_changed(0)
+        self.setChecked(saved.read(PANEL_FILE, PANEL_VERSION).get("more") is True)
+        self._show_arrow(self.isChecked())
+        self.toggled.connect(self._show_arrow)
+        self.toggled.connect(self._remember)
+
+    def set_changed(self, count: int) -> None:
+        self.setText(f"More  ● {count} changed" if count else "More")
+        self.setToolTip(
+            "Position, zoom, colours, and what the wallpaper's author provides"
+            + ("\nSomething in here differs from its default" if count else "")
+        )
+
+    def _show_arrow(self, is_open: bool) -> None:
+        self.setArrowType(Qt.ArrowType.DownArrow if is_open else Qt.ArrowType.RightArrow)
+
+    @staticmethod
+    def _remember(is_open: bool) -> None:
+        try:
+            saved.write(PANEL_FILE, PANEL_VERSION, {"more": is_open})
+        except OSError as exc:
+            logger.warning("Can't note whether More is open: %s", exc)
+
+
 # ---------------------------------------------------------------------------
 # The panel
 # ---------------------------------------------------------------------------
@@ -447,16 +492,26 @@ class OptionsPanel(QWidget):
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(6)
-        self.presets = PresetsButton(lambda: self._chosen, self.use)
-        layout.addWidget(self.presets)
         self._note = QLabel()
         self._note.setWordWrap(True)
         look.text(self._note, "warning", 11)
         self._note.hide()
         self.display_reset = self._heading(layout, "Display", self.reset_display)
         layout.addWidget(self._note)
-        self._display_area = QWidget()
-        self._build_display(self._display_area)
+        self._first_area, self._display_area = QWidget(), QWidget()
+        layout.addWidget(self._first_area)
+        self.more = MoreButton()
+        layout.addWidget(self.more)
+        self._more_area = QWidget()
+        self._more_area.setVisible(self.more.isChecked())
+        self.more.toggled.connect(self._more_area.setVisible)
+        layout.addWidget(self._more_area)
+        layout = QVBoxLayout(self._more_area)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.setSpacing(6)
+        self.presets = PresetsButton(lambda: self._chosen, self.use)
+        layout.addWidget(self.presets)
+        self._build_display(self._first_area, self._display_area)
         layout.addWidget(self._display_area)
         self._options_box = QWidget()
         box = QVBoxLayout(self._options_box)
@@ -489,12 +544,14 @@ class OptionsPanel(QWidget):
     # Display
     # ------------------------------------------------------------------
 
-    def _build_display(self, area: QWidget) -> None:
-        grid = QGridLayout(area)
-        grid.setContentsMargins(0, 0, 0, 0)
-        grid.setColumnStretch(1, 1)
+    def _build_display(self, first: QWidget, more: QWidget) -> None:
+        grids = QGridLayout(first), QGridLayout(more)
+        for each in grids:
+            each.setContentsMargins(0, 0, 0, 0)
+            each.setColumnStretch(1, 1)
 
         def add(label: str, control: QWidget, *keys: str) -> None:
+            grid = grids[0 if set(keys) & set(FIRST) else 1]
             row = grid.rowCount()
             name = QLabel(label)
             look.text(name, "plain", 12)
@@ -643,7 +700,13 @@ class OptionsPanel(QWidget):
         for (x, y), button in self.alignment.items():
             button.setChecked((display["x"], display["y"]) == (x, y))
         self.display_reset.setEnabled(bool(self._chosen.display))
+        self._mark_changes()
         self.presets.refresh()
+
+    def _mark_changes(self) -> None:
+        """Count what was changed under "More"."""
+        chosen = self._chosen
+        self.more.set_changed(len(set(chosen.display) - set(FIRST)) + len(chosen.properties) + len(chosen.shortcuts))
 
     def reset_display(self) -> None:
         self._chosen.display.clear()
@@ -799,6 +862,7 @@ class OptionsPanel(QWidget):
             elif heading is not None and visible and option.type != "divider":
                 heading.setVisible(True)
         self.options_reset.setEnabled(bool(self._chosen.properties or self._chosen.shortcuts))
+        self._mark_changes()
         self.presets.refresh()
 
     def reset_properties(self) -> None:

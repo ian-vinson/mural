@@ -12,7 +12,7 @@ import time
 import pytest
 
 from mural.core import history, ratings, used
-from mural.gui import arrivals, window_size
+from mural.gui import arrivals, options_panel, window_size
 
 
 @pytest.fixture(autouse=True)
@@ -22,6 +22,7 @@ def _own_notes(monkeypatch, tmp_path_factory):
     monkeypatch.setattr(arrivals, "ARRIVALS_FILE", folder / "arrivals.json")
     monkeypatch.setattr(history, "HISTORY_FILE", folder / "history.json")
     monkeypatch.setattr(used, "USED_FILE", folder / "used.json")
+    monkeypatch.setattr(options_panel, "PANEL_FILE", folder / "panel.json")
     monkeypatch.setattr(window_size, "WINDOW_FILE", folder / "window.json")
 
 
