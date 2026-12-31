@@ -41,7 +41,7 @@ import subprocess
 import threading
 import time
 from collections import deque
-from collections.abc import Mapping, Sequence
+from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any, Callable
@@ -77,6 +77,7 @@ _PROPERTIES_FILE = Path("~/.config/mural/live_properties.json").expanduser()
 
 # How long a new engine may take to draw its first frame before the old one is
 # stopped anyway, and how long loading one wallpaper may take.
+_FADE_SECONDS = 0.5
 _READY_TIMEOUT = 8.0
 
 # What the engine's --render-debug takes, apart from single objects.
@@ -120,13 +121,16 @@ def _is_mural_lwe_process(cmdline: list[str]) -> bool:
 def _in_group(pid: int, leader: int) -> bool:
     """Whether *pid* is the engine *leader* or one of its helper processes.
 
-    Web wallpapers have helpers with the same command line as the engine.
+    Web wallpapers have helpers with the same command line as the engine. They
+    have a process group of their own, but the engine is still their ancestor.
     """
     if pid == leader:
         return True
     try:
-        return os.getpgid(pid) == leader
-    except OSError:
+        if os.getpgid(pid) == leader:
+            return True
+        return any(parent.pid == leader for parent in psutil.Process(pid).parents())
+    except (OSError, psutil.Error):
         return False
 
 
@@ -234,6 +238,15 @@ def _kill_process(process: "subprocess.Popen[bytes]") -> None:
         except ProcessLookupError:
             pass
         process.wait()
+
+
+@dataclass(eq=False)
+class _Engine:
+    """An engine that was replaced, but may still be on screen."""
+
+    process: "subprocess.Popen[bytes]"
+    control: EngineControl | None
+    readers: "tuple[threading.Thread | None, ...]"
 
 
 @dataclass
@@ -401,6 +414,10 @@ class BackendRunner:
         self._options_busy = False
         self._errors: deque[str] = deque(maxlen=20)
         self._retire_thread: threading.Thread | None = None
+        self._retiring: list[_Engine] = []
+        self._retiring_lock = threading.Lock()
+        self._replacements = 0
+        self._drawn: "subprocess.Popen[bytes] | None" = None  # the last one that was seen to draw
         self._pending_assignments: list[WallpaperAssignment] | None = None
 
     # ------------------------------------------------------------------
@@ -521,7 +538,7 @@ class BackendRunner:
             else:
                 # Overlap: spawn new lwe first while old is still running.
                 self._intentional_stop = False
-                self._start_process(exclude_pid=old_process.pid)
+                self._start_process(spare={old_process.pid})
 
         # ------------------------------------------------------------------
         # Outside the lock — run the rest of the transition.
@@ -838,29 +855,53 @@ class BackendRunner:
 
     def _replace_process(self) -> None:
         """Start a new engine, and stop the old one once the new one draws."""
-        old_process, old_control = self._process, self._control
-        old_readers = (self._stdout_thread, self._stderr_thread)
+        old = _Engine(
+            self._process, self._control, (self._stdout_thread, self._stderr_thread)
+        ) if self._process is not None else None
+        with self._retiring_lock:
+            if old is not None:
+                self._retiring.append(old)
+            on_screen = list(self._retiring)
+            self._replacements += 1
+            number = self._replacements
         self._intentional_stop = False
         self._stop_event.clear()
-        self._start_process(exclude_pid=old_process.pid if old_process else None)
+        self._start_process(spare={engine.process.pid for engine in on_screen})
         new_process, new_control = self._process, self._control
 
-        if old_process is None:
+        if old is None:
             return
+        # Changed again before this one was seen: the one before it still is.
+        unseen = [old] if len(on_screen) > 1 and self._drawn is not old.process else []
 
         def _retire() -> None:
+            self._end(unseen)
             if new_control is not None and new_process is not None:
-                new_control.wait_ready(_READY_TIMEOUT, lambda: new_process.poll() is not None)
-            _kill_process(old_process)
-            if old_control is not None:
-                old_control.close()
-            for reader in old_readers:
-                if reader and reader.is_alive():
-                    reader.join(timeout=1.0)
-            logger.info("Retired the previous engine (pid=%d)", old_process.pid)
+                if new_control.wait_ready(_READY_TIMEOUT, lambda: new_process.poll() is not None):
+                    self._drawn = new_process
+                # The desktop fades new windows in, and what's behind shows through until then.
+                time.sleep(_FADE_SECONDS)
+            if number == self._replacements or self._drawn is new_process:
+                self._end(on_screen)
+            # Otherwise there's a newer engine, which ends them once it draws.
 
         self._retire_thread = threading.Thread(target=_retire, name="lwe-retire", daemon=True)
         self._retire_thread.start()
+
+    def _end(self, engines: "list[_Engine]") -> None:
+        """Stop engines that were replaced."""
+        for engine in engines:
+            with self._retiring_lock:
+                if engine not in self._retiring:
+                    continue
+                self._retiring.remove(engine)
+            _kill_process(engine.process)
+            if engine.control is not None:
+                engine.control.close()
+            for reader in engine.readers:
+                if reader and reader.is_alive():
+                    reader.join(timeout=1.0)
+            logger.info("Retired the previous engine (pid=%d)", engine.process.pid)
 
     def _announce_when_ready(
         self, process: "subprocess.Popen[bytes]", control: EngineControl | None
@@ -932,6 +973,7 @@ class BackendRunner:
             self._monitor_thread.join(timeout=5.0)
         if self._retire_thread and self._retire_thread.is_alive():
             self._retire_thread.join(timeout=_SIGTERM_TIMEOUT + 2.0)
+        self._end(list(self._retiring))
 
     def _has_playback(self) -> bool:
         return "set-playback" in self.features().commands
@@ -1200,8 +1242,12 @@ class BackendRunner:
             {**project.properties, **chosen.properties, **self._extra_props},
         )
 
-    def _start_process(self, exclude_pid: int | None = None) -> None:
-        """Spawn the lwe subprocess in its own process group."""
+    def _start_process(self, spare: Collection[int] = ()) -> None:
+        """Spawn the lwe subprocess in its own process group.
+
+        Args:
+            spare: Engines that stay, with their helpers. All others are stopped.
+        """
         self._control = None
         if self._engine_has_control():
             # A new path every time: during a handover both engines are running.
@@ -1271,8 +1317,8 @@ class BackendRunner:
                     continue
                 if not _is_mural_lwe_process(cmdline):
                     continue  # not ours — e.g. a different lwe install/tool
-                if exclude_pid is not None and _in_group(proc.pid, exclude_pid):
-                    continue  # keep old process alive during overlap transition
+                if any(_in_group(proc.pid, pid) for pid in spare):
+                    continue  # still on screen until the new one draws
                 logger.warning("Pre-spawn guard: killing lwe (pid=%d)", proc.pid)
                 try:
                     pgid = os.getpgid(proc.pid)

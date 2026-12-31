@@ -50,6 +50,8 @@ All notable changes to Mural are documented here.
 - While nothing is selected, a map of the monitors shows what is on each one, with its playlist and whether it's paused
   or stopped. Click a monitor for the options of its wallpaper; "Now Showing" or Alt+Left leads back.
 - Fixed: Mural could crash when clicking quickly from one wallpaper to the next.
+- Fixed: changing away from a web wallpaper crashed the old engine, which left the screen black for a moment and lost
+  what the page had saved. The old wallpaper now stays until the new one has drawn.
 - Fixed: playlists, automation, the schedule and KDE Activities showed wallpapers whose age rating is hidden.
 - Moving between wallpapers with the arrow keys; Enter shows one, Space selects it.
 - The window tells in words whether wallpapers are running, stopped or paused.

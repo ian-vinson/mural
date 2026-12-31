@@ -242,6 +242,78 @@ def test_helper_processes_belong_to_their_engine():
         leader.stdout.close()
 
 
+def test_helpers_with_a_group_of_their_own_belong_to_their_engine():
+    """The browser's helpers are like this, so that stopping the engine doesn't take them first."""
+    leader = subprocess.Popen(
+        [sys.executable, "-c", textwrap.dedent("""
+            import subprocess, sys, time
+            code = "import subprocess, time; print(subprocess.Popen(['sleep', '30']).pid, flush=True); time.sleep(30)"
+            print(subprocess.Popen([sys.executable, "-c", code], start_new_session=True).pid, flush=True)
+            time.sleep(30)
+        """)],
+        stdout=subprocess.PIPE, start_new_session=True,
+    )
+    helpers = []
+    try:
+        helpers = [int(leader.stdout.readline()) for _ in range(2)]  # one of the helper, one of its own helper
+        for helper in helpers:
+            assert os.getpgid(helper) != leader.pid
+            assert runner_mod._in_group(helper, leader.pid)
+        assert not runner_mod._in_group(os.getpid(), leader.pid)
+    finally:
+        for pid in (leader.pid, *helpers):
+            os.kill(pid, signal.SIGKILL)
+        leader.wait()
+        leader.stdout.close()
+
+
+def _alive(engine: Engine) -> list[int]:
+    pids = [int(line.split()[1]) for line in engine.lines() if line.startswith("start")]
+    return [i for i, pid in enumerate(pids) if Path(f"/proc/{pid}").exists() and
+            Path(f"/proc/{pid}/stat").read_text().rsplit(")", 1)[1].split()[0] != "Z"]
+
+
+def test_the_wallpaper_on_screen_stays_until_a_new_one_draws(tmp_path, monkeypatch):
+    """Also if others are chosen in the meantime, which are never seen."""
+    _isolate(monkeypatch, tmp_path)
+    monkeypatch.setattr(runner_mod, "_FADE_SECONDS", 0.2)
+    engine = Engine(tmp_path, "--control-socket <path>")
+    # These are never ready before the file is there.
+    engine.binary.write_text(engine.binary.read_text().replace(
+        '"ready": True', f'"ready": "web" not in str(screens) or os.path.exists({str(tmp_path / "drawn")!r})'))
+    runner = BackendRunner(binary_path=engine.binary, on_running_changed=lambda _running: None)
+    try:
+        runner.start(_assign(tmp_path, "one"))
+        engine.wait_for(lambda: engine.requests("status"))
+        for number in (2, 3, 4):
+            runner.start(_assign(tmp_path, f"web{number}"))
+            engine.wait_for(lambda n=number: engine.starts() == n)
+            engine.wait_for(lambda n=number: _alive(engine) == [0, n - 1])
+        time.sleep(0.6)
+        assert _alive(engine) == [0, 3]
+        (tmp_path / "drawn").touch()
+        time.sleep(0.12)
+        assert _alive(engine) == [0, 3]  # the new window is still fading in
+        engine.wait_for(lambda: _alive(engine) == [3])
+        assert not runner._retiring
+    finally:
+        runner.stop()
+    assert not _alive(engine)
+
+
+def test_stopping_while_changing_leaves_nothing_behind(tmp_path, monkeypatch):
+    _isolate(monkeypatch, tmp_path)
+    engine = Engine(tmp_path, "--control-socket <path>")
+    engine.binary.write_text(engine.binary.read_text().replace('"ready": True', '"ready": "web" not in str(screens)'))
+    runner = BackendRunner(binary_path=engine.binary, on_running_changed=lambda _running: None)
+    runner.start(_assign(tmp_path, "one"))
+    engine.wait_for(lambda: engine.requests("status"))
+    runner.start(_assign(tmp_path, "web2"))
+    engine.wait_for(lambda: engine.starts() == 2)
+    runner.stop()
+    assert not _alive(engine) and not runner._retiring
+
+
 def _install_plugin(data_home: Path, version: str) -> None:
     folder = data_home / "plasma/wallpapers" / plasma_desktop.PLUGIN_ID
     folder.mkdir(parents=True, exist_ok=True)
