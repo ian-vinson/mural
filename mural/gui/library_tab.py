@@ -77,7 +77,7 @@ from mural.gui.selection_bar import SelectionBar
 from mural.gui.thumbnails import Thumbnails
 from mural.gui.wallpaper_card import CardKeys, WallpaperCard, WallpaperInfo, card_height
 from mural.gui.workers import Worker
-from mural.utils import thumbnail_gen, workshop
+from mural.utils import creation, thumbnail_gen, workshop
 from mural.utils.properties import resolve
 from mural.utils.workshop import wallpaper_key
 
@@ -159,7 +159,7 @@ class _LibraryScanWorker(Worker):
                     info = _classify_file(entry)
                 elif entry.is_dir():
                     info = _classify_directory(entry)
-                    if info is None and deeper:
+                    if info is None and deeper and not (entry / creation.FILE).exists():
                         # Only one extra level to avoid scanning deep trees.
                         with contextlib.suppress(PermissionError):
                             self._look_in(entry, found, deeper=False)
@@ -317,6 +317,19 @@ def _classify_directory(path: Path) -> WallpaperInfo | None:
             source="local",
             aspect_mismatch=_check_aspect_mismatch(meta["resolution"]),
             compatibility_warning=_pkg_compatibility_warning(pkg_ver),
+        )
+
+    made = creation.find(path)
+    if made is not None:
+        return WallpaperInfo(
+            name=made.name,
+            path=str(path),
+            type="image" if made.type == creation.PICTURE else "video",
+            thumbnail_path=_picture_of(path),
+            author=made.creator,
+            tags=list(made.tags),
+            file_size=_dir_size(path),
+            source="local",
         )
 
     # Web wallpaper — folder contains index.html
@@ -1501,6 +1514,14 @@ class LibraryTab(QWidget):
         """Look for wallpapers because somebody asked for it."""
         self._asked = True
         self._start_scan()
+
+    def refresh_soon(self) -> None:
+        """Look for wallpapers because Mural itself has changed some."""
+        self._just_added_folder = True  # they are complete
+        self._start_scan()
+
+    def hidden_ratings(self) -> set[str]:
+        return set(self._state.hidden_ratings)
 
     def refresh_card_indicators(self, path: str) -> None:
         """Recompute dynamic indicators for the card at *path* after its options changed."""

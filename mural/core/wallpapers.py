@@ -12,6 +12,7 @@ import random
 from collections.abc import Callable, Iterable, Sequence
 from pathlib import Path
 
+from mural.utils import creation
 from mural.utils.workshop import wallpaper_key
 
 # Whether a wallpaper isn't shown, usually because of its age rating.
@@ -22,7 +23,9 @@ _MEDIA = {".mp4", ".webm", ".mkv", ".avi", ".mov", ".jpg", ".jpeg", ".png", ".gi
 
 def _is_wallpaper(path: Path) -> bool:
     if path.is_dir():
-        return (path / "project.json").is_file() or (path / "index.html").is_file()
+        if (path / "project.json").is_file() or (path / "index.html").is_file():
+            return True
+        return creation.find(path) is not None
     return path.suffix.lower() in _MEDIA
 
 
@@ -35,7 +38,8 @@ def _inside(folder: Path, deeper: int) -> list[Path]:
     for entry in entries:
         if _is_wallpaper(entry):
             found.append(entry)
-        elif deeper and entry.is_dir():
+        # The files of a broken creation are no wallpapers of their own.
+        elif deeper and entry.is_dir() and not (entry / creation.FILE).exists():
             found += _inside(entry, deeper - 1)
     return found
 

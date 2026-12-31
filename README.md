@@ -76,6 +76,12 @@ LIBRARY
 - ↔ flip indicators on cards with saved flip state
 - Live preview window: ▶ Preview button opens wallpaper in a floating window
 
+CREATE
+- Make wallpapers from your own pictures and videos, which are copied and never changed
+- Live preview of position, zoom and colours, and "Play It" for the real thing with speed and sound
+- Export a wallpaper as one .mural file, and import those of others; nothing in them is ever run
+- Works without Steam and Wallpaper Engine. The format is open, see docs/CREATIONS.md
+
 PLAYLIST SYSTEM
 - Create and name multiple playlists
 - Add wallpapers from library via right-click, Add button, or drag-and-drop
@@ -131,6 +137,7 @@ MURAL CLI (mural-cli)
 - mural-cli profile save <name> / load <name> / list
 - mural-cli hyprland-sync / mural-cli openrgb-sync
 - mural-cli login-background [--undo]
+- mural-cli create check <folder>: explains mistakes in a wallpaper you made
 - Scriptable from Hyprland keybinds, shell scripts, Waybar
 
 PERFORMANCE & STABILITY

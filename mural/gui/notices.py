@@ -168,6 +168,7 @@ class EmptyLibrary(QWidget):
             text = (
                 "Wallpapers from the Workshop come through Steam. Install it, or add a folder with your own videos."
             )
+        text += " Or make your own from a picture or video in the Create tab."
         if folders:
             text += "\n\nThere are no wallpapers in the " + (
                 "folder you added: " if len(folders) == 1 else "folders you added: "

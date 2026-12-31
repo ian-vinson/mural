@@ -27,6 +27,7 @@ from typing import Any
 from mural import __version__, config
 from mural.backend import steam
 from mural.core import automation, library, monitor_manager, options, playlist, profiles
+from mural.core.creations import FOLDER as creations_folder
 from mural.utils.properties import parse_properties, read_project
 from mural.utils.workshop import APP_ID
 
@@ -36,7 +37,7 @@ ENDING = ".mural-backup"
 FORMAT = "mural-backup"
 VERSION = 1
 BEFORE_FOLDER = Path("~/.local/share/mural/backups").expanduser()
-CREATIONS_FOLDER = Path("~/.local/share/mural/creations").expanduser()
+CREATIONS_FOLDER = creations_folder
 _LARGEST = 50_000_000
 
 _SECRET = re.compile(r"api.?key|token|passw|secret|credential|\bkey\b|appid", re.IGNORECASE)

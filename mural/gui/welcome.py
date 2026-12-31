@@ -204,7 +204,7 @@ class WelcomeGuide(QDialog):
         return Step(
             "Steam",
             "Mural couldn't find Steam. Wallpapers from the Workshop come through Steam. "
-            "Install it, or add a folder with your own wallpapers.",
+            "Install it, add a folder with your own wallpapers, or make some in the Create tab.",
             False,
             (("Get Steam", self._checks.get_steam), ("Add Folder…", self._checks.add_folder), self._again()),
         )

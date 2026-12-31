@@ -86,13 +86,14 @@ from mural.core.monitor_manager import normalize_monitor_name
 from mural.gui import look, monitors, notices
 from mural.gui.fade_overlay import FadeOverlay
 from mural.gui import community_tab
-from mural.gui.community_tab import CommunityTab, MessagePage
+from mural.gui.community_tab import CommunityTab
 from mural.gui.library_tab import LibraryTab
 from mural.gui.automation import title_of
 from mural.gui.icon import app_icon
 from mural.gui.monitor_map import MonitorMap, Showing
 from mural.gui.monitors import MonitorCombo, called
 from mural.gui.monitors_dialog import MonitorsDialog
+from mural.gui.create_tab import CreateTab
 from mural.gui.notices import ENGINE_MISSING, EngineNotice
 from mural.gui.options_panel import OptionsPanel, PositionPreview
 from mural.gui.preview_run import PreviewRun
@@ -103,6 +104,7 @@ from mural.gui.wallpaper_card import WallpaperInfo
 from mural.gui.welcome import Checks, WelcomeGuide, is_new_user
 from mural.gui.window_size import WindowSize
 from mural.gui.workers import Worker
+from mural.utils import creation
 from mural.utils.properties import resolve
 from mural.utils.workshop import wallpaper_key, workshop_id
 
@@ -725,7 +727,9 @@ class _PreviewPanel(QWidget):
         project = resolve(path)
         chosen = options.load(path, self.selected_monitor())
         properties = {**project.properties, **chosen.properties}
+        display = {**project.display, **chosen.display}
         return [
+            *(("--display", json.dumps(display)) if display and "--display" in self._engine.get("options", ()) else ()),
             *(word for key, value in properties.items() for word in ("--set-property", f"{key}={value}")),
             project.path,
         ]
@@ -757,6 +761,9 @@ class _PreviewPanel(QWidget):
     def selected_monitor(self) -> str:
         """The monitor chosen here, or an empty text if there is none."""
         return self._monitor_combo.monitor()
+
+    def known_monitors(self) -> list[str]:
+        return self._monitor_combo.monitors()
 
     def select_monitor(self, monitor: str) -> None:
         """Choose *monitor*, if it's connected."""
@@ -1210,10 +1217,8 @@ class MainWindow(QMainWindow):
         self._splitter.addWidget(self._stack)
 
         self._library_tab = LibraryTab()
-        self._create_tab = MessagePage(
-            "Make your own wallpaper",
-            "Here you'll make wallpapers from your own pictures and videos. This page isn't ready yet.", {},
-        )
+        self._create_tab = CreateTab(
+            self._shown_on, lambda rating: rating in self._library_tab.hidden_ratings())
         # The browser asks its server for wallpapers as soon as it exists.
         self._platform_tab = PlatformTab() if community_tab.IS_OPEN else None
         self._community_tab = self._platform_tab or CommunityTab()
@@ -1379,6 +1384,8 @@ class MainWindow(QMainWindow):
         else:
             self._community_tab.workshop_wanted.connect(self._library_tab.open_workshop)
             self._community_tab.create_wanted.connect(lambda: self._switch_tab(CREATE))
+        self._create_tab.changed.connect(self._on_creations_changed)
+        self._create_tab.apply_wanted.connect(self._apply_creation)
 
         # Right-click "Add to Playlist" in Library → playlist chooser.
         self._library_tab.add_to_playlist_requested.connect(self._on_add_to_playlist)
@@ -1423,6 +1430,9 @@ class MainWindow(QMainWindow):
         self._stack.setCurrentIndex(index)
         self._tabs.setCurrentIndex(index)
 
+        if index == CREATE:
+            self._create_tab.refresh()
+            self._create_tab.editor.set_monitors(self._preview.known_monitors(), self._preview.selected_monitor())
         has_wallpapers = index == LIBRARY or (index == COMMUNITY and self._platform_tab is not None)
         self._splitter.widget(1).setVisible(has_wallpapers)
 
@@ -1536,6 +1546,49 @@ class MainWindow(QMainWindow):
         else:
             text = f"Added {added} wallpapers to '{name}'" + (f", {already} were already in it" if already else "")
         self.statusBar().showMessage(text, 5000)
+
+    def _shown_on(self, path: str) -> list[str]:
+        """The monitors with the wallpaper at *path*, by the names people know."""
+        return [called(monitor) for monitor in self._monitors_with(path)]
+
+    def _monitors_with(self, path: str) -> list[str]:
+        try:
+            return [name for name in self._preview.known_monitors()
+                    if self._core and self._core.GetCurrentWallpaper(name) == path]
+        except Exception:
+            logger.debug("Could not ask what is shown", exc_info=True)
+            return []
+
+    def _on_creations_changed(self, path: str) -> None:
+        """A creation was saved, added or deleted."""
+        self._library_tab.refresh_soon()
+        for monitor in self._monitors_with(path) if path else ():
+            try:
+                self._core.ApplyOptions(monitor, path)
+            except Exception:
+                logger.warning("Could not show the new look", exc_info=True)
+
+    def _apply_creation(self, path: str, monitor: str) -> None:
+        made = creation.find(path)
+        if made is None:
+            return
+        if not self._core:
+            self.statusBar().showMessage("Mural's helper isn't running, so it can't be shown.", 5000)
+            return
+        try:
+            shown = self._core.SetWallpaper(monitor, path, options.scaling(path, monitor))
+        except Exception as exc:
+            self.statusBar().showMessage(f"It couldn't be shown: {exc}", 5000)
+            return
+        if not shown:
+            self._preview.say_not_applied(path)
+            return
+        QTimer.singleShot(2500, self._update_status_bar)
+        self._preview.refresh_map()
+        text = f"“{made.name}” is on {called(monitor)}"
+        if options.load(path, monitor).display:
+            text += ". What you changed for it beside the Library still counts more"
+        self.statusBar().showMessage(text, 8000)
 
     def _on_download_complete(self, local_path: str) -> None:
         """Refresh the library and show a status message after a download."""
@@ -1753,6 +1806,7 @@ class MainWindow(QMainWindow):
                 discovery.remember_engine(about.get("path", ""))
                 self._engine_notice.show_missing(_engine_missing(about))
                 self._preview.set_engine(about)
+                self._create_tab.editor.set_engine(about)
                 engine = f"\nEngine: {about.get('name') or 'unknown'} {about.get('version', '')}"
                 answers = True
                 self._name_pause_action(status)
@@ -1792,25 +1846,44 @@ class MainWindow(QMainWindow):
         """Hide while there is a tray icon to come back from, unless Mural is being closed."""
         self._preview.stop_preview()
         if self.tray and self.tray.isVisible() and not self._leaving:
+            self._create_tab.stop()
             self.hide()
             event.ignore()
-        else:
+        elif self._leaving or QApplication.instance().isSavingSession() or self._create_tab.may_leave():
+            self._create_tab.stop()
             event.accept()
+        else:
+            event.ignore()
 
     def leave(self) -> None:
         """Close Mural, also its tray icon. The wallpapers are the helper's and stay."""
+        if not self._leaving and not self._may_leave():
+            return
         self._leaving = True
         self._preview.stop_preview()
         QApplication.quit()
 
+    def _may_leave(self) -> bool:
+        """Whether nothing would be lost, or somebody wants that."""
+        if self._create_tab.is_editing and not self.isVisible():
+            self.show()  # it's about something in there
+        if not self._create_tab.may_leave():
+            self._switch_tab(CREATE)
+            return False
+        self._leaving = True
+        return True
+
     def stop_and_leave(self) -> None:
         """Stop the wallpapers until the next login or until somebody starts them, and close Mural."""
+        if not self._may_leave():
+            return
         try:
             if self._core:
                 self._core.SetStopped(True)
         except Exception as exc:
             # Without its helper Mural has no wallpapers to stop.
             if self._helper_answers():
+                self._leaving = False
                 self._tell(f"The wallpapers couldn't be stopped, so Mural stays open: {exc}")
                 return
         self.leave()

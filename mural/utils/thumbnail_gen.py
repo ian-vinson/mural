@@ -30,6 +30,7 @@ from functools import lru_cache
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
+from mural.utils import creation
 from mural.utils.properties import read_project, resolve
 
 if TYPE_CHECKING:
@@ -89,7 +90,7 @@ def thumbnail_cache_path(wallpaper: str | Path) -> Path:
     if path.is_dir():
         project = read_project(path)
         shown = project.get("file")
-        files = [path / "project.json", path / "scene.pkg"]
+        files = [path / "project.json", path / "scene.pkg", path / creation.FILE]
         files += [path / shown] if isinstance(shown, str) and shown else []
     files += filter(None, [preview_of(path)])
     state = []
@@ -246,6 +247,40 @@ def make_with_engine(engine: str, wallpaper: str, stop: Callable[[], bool] = lam
     return _save(picture, wallpaper)
 
 
+def video_picture(engine: str, video: Path, stop: Callable[[], bool] = lambda: False) -> Picture | None:
+    """A clear picture of *video* in its own shape. ``None`` if the engine can't show it."""
+    from PIL import Image
+
+    from mural.backend.control import EngineControl
+
+    size: tuple[int, int] | None = None
+    with tempfile.TemporaryDirectory(prefix="mural-picture-") as folder:
+        control = EngineControl(Path(folder) / "engine.sock")
+
+        def _ask() -> bool:
+            nonlocal size
+            if size is None and control.path.exists():
+                with contextlib.suppress(OSError, ValueError, KeyError, AttributeError, TypeError):
+                    answer = control.request("status", timeout=0.5)
+                    known = next(iter(answer.get("sizes", {}).values()), None)
+                    if known and known["width"] > 0 and known["height"] > 0:
+                        size = known["width"], known["height"]
+            return stop()
+
+        file = Path(folder) / "picture.png"
+        # Unlike a scene, a video has everything in its first picture.
+        if not take_picture(engine, str(video), str(file), size=_ENGINE_SIZE, stop=_ask, control=control.path, enough=1):
+            return None
+        with Image.open(file) as image:
+            picture = image.convert("RGB")
+    if size is None:
+        return picture
+    # The engine draws all of it, stretched to its window.
+    across, down = size
+    factor = max(_ENGINE_SIZE) / max(size)
+    return picture.resize((max(1, round(across * factor)), max(1, round(down * factor))), Image.Resampling.LANCZOS)
+
+
 # --- the engine -----------------------------------------------------------------
 
 
@@ -289,6 +324,9 @@ def take_picture(
     timeout: float = 45.0,
     patience: float = 20.0,
     stop: Callable[[], bool] = lambda: False,
+    *,
+    control: Path | None = None,
+    enough: int = 2,
 ) -> bool:
     """Let the engine save a picture of a wallpaper. Returns True on success.
 
@@ -300,6 +338,8 @@ def take_picture(
     Args:
         timeout: Seconds until the first picture.
         stop: Asked all the time; ``True`` ends it at once, without a picture.
+        enough: Of how many pictures one is chosen, if they aren't dark.
+        control: Where the engine should listen for questions meanwhile.
     """
     from mural.backend.discovery import find_assets_path
 
@@ -314,6 +354,8 @@ def take_picture(
         command += [HIDDEN, AGAIN, "2", "--no-audio-processing"]
     if assets:
         command += ["--assets-dir", str(assets)]
+    if control:
+        command += ["--control-socket", str(control)]
     width, height = size or _ENGINE_SIZE
     command += ["--window", f"0x0x{width}x{height}"]
     for key, value in project.properties.items():
@@ -334,14 +376,14 @@ def take_picture(
             logger.warning("The engine can't take a picture: %s", exc)
             return False
         try:
-            return _wait_for_picture(process, output, hidden, timeout, patience, stop)
+            return _wait_for_picture(process, output, hidden, timeout, patience, stop, enough)
         finally:
             _end(process)
 
 
 def _wait_for_picture(
     process: subprocess.Popen[Any], output: Path, several: bool, timeout: float, patience: float,
-    stop: Callable[[], bool],
+    stop: Callable[[], bool], enough: int = 2,
 ) -> bool:
     end = time.monotonic() + timeout
     best: tuple[bool, float, Picture] | None = None
@@ -358,7 +400,7 @@ def _wait_for_picture(
             empty = is_dark(picture) or _measure(picture)[1] < _FLAT
             if best is None or (not empty, _clarity(picture)) >= best[:2]:
                 best = (not empty, _clarity(picture), picture)
-            if count > 1 and best[0]:
+            if count >= enough and best[0]:
                 break
         if ended:
             break

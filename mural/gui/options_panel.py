@@ -17,7 +17,7 @@ from pathlib import Path
 from typing import Any, ClassVar
 
 from PySide6.QtCore import QEvent, QObject, QPointF, QRectF, QSignalBlocker, QSize, Qt, QTimer, Signal
-from PySide6.QtGui import QColor, QImageReader, QPainter, QPen, QPixmap
+from PySide6.QtGui import QColor, QImage, QImageReader, QPainter, QPen, QPixmap
 from PySide6.QtWidgets import (
     QCheckBox,
     QColorDialog,
@@ -266,6 +266,7 @@ class PositionPreview(QWidget):
         self._display = dict(DEFAULTS)
         self._editable = False
         self._grabbed: QPointF | None = None
+        self.always_zooms = False  # else only with the focus, as the panel around it scrolls
         self.setFixedHeight(200)
         self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
         self.setAccessibleName("Position of the wallpaper on its monitor")
@@ -284,6 +285,10 @@ class PositionPreview(QWidget):
             image = reader.read()
             if not image.isNull():
                 self._pixmap = QPixmap.fromImage(image)
+        self.update()
+
+    def show_image(self, image: QImage) -> None:
+        self._pixmap = QPixmap.fromImage(image)
         self.update()
 
     def set_sizes(self, picture: QSize, screen: QSize) -> None:
@@ -403,7 +408,7 @@ class PositionPreview(QWidget):
         self._update_cursor()
 
     def wheelEvent(self, event: Any) -> None:  # noqa: N802
-        if not self._editable or not self.hasFocus():
+        if not self._editable or not (self.hasFocus() or self.always_zooms):
             event.ignore()  # the panel scrolls
             return
         zoom = float(self._display.get("zoom", 100)) * 1.05 ** (event.angleDelta().y() / 120)
@@ -883,7 +888,8 @@ class OptionsPanel(QWidget):
         self._properties = parse_properties(wallpaper)
         self._chosen = options.load(wallpaper, monitor)
         self.presets.set_wallpaper(wallpaper)
-        hidden = hidden_settings(kind, wallpaper)
+        # Its own file says whether a picture can move.
+        hidden = hidden_settings(kind, self._project.path)
         for key, control in self._display_rows.items():
             for widget in (control, control.property("name_label")):
                 widget.setVisible(key not in hidden)

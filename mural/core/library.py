@@ -26,6 +26,7 @@ from pathlib import Path
 from typing import Any
 
 from mural.config import config
+from mural.core import creations
 
 logger = logging.getLogger(__name__)
 
@@ -191,9 +192,11 @@ class LibraryState:
 
 
 def extra_folders(state: LibraryState | None = None) -> list[Path]:
-    """Every added folder: from the library, and ``extra_library_dirs`` in the settings."""
+    """Every folder besides Steam's: the user's own creations, those added in the library, and
+    ``extra_library_dirs`` in the settings."""
+    made = [creations.FOLDER] if creations.FOLDER.is_dir() else []
     from_settings = [Path(f).expanduser() for f in _list(config.extra_library_dirs) if f]
-    return list(dict.fromkeys([*(state or LibraryState()).folders, *from_settings]))
+    return list(dict.fromkeys([*made, *(state or LibraryState()).folders, *from_settings]))
 
 
 def _key(wallpaper: str) -> str:

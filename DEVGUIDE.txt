@@ -74,6 +74,8 @@ mural/
 │   │   ├── library_tab.py      # Library browser + _CardGrid
 │   │   ├── platform_tab.py     # Browser for the Community, switched off until there is a service
 │   │   ├── community_tab.py    # Community tab: "isn't open yet"
+│   │   ├── create_tab.py       # Create tab: the list of own wallpapers, import and export
+│   │   ├── creation_editor.py  # The page to make one
 │   │   ├── playlist_tab.py     # Playlist editor
 │   │   ├── settings_tab.py     # Settings UI (all sections)
 │   │   ├── wallpaper_card.py   # WallpaperCard widget + WallpaperInfo dataclass
@@ -82,6 +84,7 @@ mural/
 │   ├── core/
 │   │   ├── service.py          # D-Bus service (IMuralCore + MuralCoreService)
 │   │   ├── monitor_manager.py  # Monitor detection + assignment storage
+│   │   ├── creations.py        # Saves, copies, exports and imports own wallpapers
 │   │   ├── playlist.py         # Playlist + PlaylistStore
 │   │   └── profiles.py         # MonitorProfile + ProfileStore
 │   │
@@ -92,6 +95,8 @@ mural/
 │   ├── utils/
 │   │   ├── palette.py          # extract_palette(), apply_pywal()
 │   │   ├── properties.py       # Parse project.json properties, load/save overrides
+│   │   ├── creation.py         # The format of own wallpapers (mural.json), see docs/CREATIONS.md
+│   │   ├── colours.py          # The engine's colour rules, for previews
 │   │   ├── thumbnail_gen.py    # lwe --screenshot thumbnail generation
 │   │   ├── openrgb.py          # OpenRGB SDK TCP client
 │   │   ├── mpris.py            # MPRIS2 D-Bus media query

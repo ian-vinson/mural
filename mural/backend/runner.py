@@ -52,6 +52,7 @@ from mural.backend.control import EngineControl
 from mural.backend.features import EngineFeatures
 from mural.backend.quality import OPTIONS as QUALITY_OPTIONS
 from mural.core import options
+from mural.utils import creation
 from mural.utils.properties import parse_properties, read_project, resolve
 
 logger = logging.getLogger(__name__)
@@ -155,6 +156,11 @@ def _why_not(wallpaper: str) -> str:
     """Why this wallpaper can't work, if that's clear without trying. Empty if it may."""
     if not Path(wallpaper).exists():
         return "It was deleted or moved."
+    if (Path(wallpaper) / creation.FILE).is_file() and not (Path(wallpaper) / "project.json").exists():
+        try:
+            creation.read(wallpaper)
+        except creation.CreationError as exc:
+            return " ".join(exc.mistakes)
     missing = resolve(wallpaper).missing
     if missing:
         return (

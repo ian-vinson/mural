@@ -7,6 +7,9 @@ All notable changes to Mural are documented here.
 ## [Unreleased]
 
 ### Added
+- The Create tab: make wallpapers from your own pictures and videos, with a live preview, and share them as one
+  `.mural` file. It works without Steam and Wallpaper Engine. `mural-cli create check` explains mistakes in a folder
+  made by hand, and `docs/CREATIONS.md` describes the format.
 - A backup of everything that was set up, in one file, and a way back to it. It says what will change before it does. It
   has no wallpapers and no passwords.
 - Several wallpapers can be selected in the library, with Ctrl, Shift and Ctrl+A or from the keyboard, to make them all
@@ -98,6 +101,7 @@ All notable changes to Mural are documented here.
 - Double-clicking a wallpaper uses the monitor chosen in the panel instead of always the first one.
 
 ### Fixed
+- "Preview" shows a wallpaper with the position, zoom and colours chosen for it.
 - Tags and descriptions of a wallpaper were read as HTML in its details.
 - A playlist showed a wallpaper twice when it was added again, until it was opened anew.
 - `mural-cli resume` didn't undo a pause made in the window, and the window didn't undo `mural-cli pause`.

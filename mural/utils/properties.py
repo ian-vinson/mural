@@ -24,6 +24,8 @@ from functools import lru_cache
 from pathlib import Path
 from typing import Any
 
+from mural.utils import creation
+
 logger = logging.getLogger(__name__)
 
 # The types in project.json, and what they are here. Everything else is text.
@@ -123,7 +125,10 @@ class Project:
 
 
 def read_project(path: str | Path) -> dict[str, Any]:
-    """Read the ``project.json`` of a wallpaper folder. Empty if there is none."""
+    """Read the ``project.json`` of a wallpaper folder. Empty if there is none.
+
+    A wallpaper made with Mural says the same in its own format.
+    """
     file = Path(path)
     if file.name != "project.json":
         file = file / "project.json"
@@ -131,7 +136,7 @@ def read_project(path: str | Path) -> dict[str, Any]:
         stat = file.stat()
         return _read_project(str(file), stat.st_mtime_ns, stat.st_size)
     except OSError:
-        return {}
+        return creation.as_project(file.parent)
 
 
 @lru_cache(maxsize=64)
@@ -157,6 +162,9 @@ def _base_of(path: str | Path, project: dict[str, Any]) -> tuple[Path | None, st
 
 def resolve(path: str) -> Project:
     """Find out what the engine has to load for the wallpaper at *path*."""
+    made = creation.find(path)
+    if made is not None:
+        return Project(str(Path(path) / made.file), display=creation.display_of(made.look))
     project = read_project(path)
     base, needed = _base_of(path, project)
     if base is None:

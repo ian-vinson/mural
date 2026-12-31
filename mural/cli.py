@@ -8,6 +8,7 @@ from __future__ import annotations
 import argparse
 import json
 import sys
+from pathlib import Path
 
 
 def _get_proxy():
@@ -129,6 +130,31 @@ def cmd_previous(args: argparse.Namespace) -> int:
     if not ok:
         print("There is no earlier wallpaper.", file=sys.stderr)
     return 0 if ok else 1
+
+
+def cmd_create_check(args: argparse.Namespace) -> int:
+    """Say what is wrong with a wallpaper in Mural's own format. Needs no helper."""
+    from mural.core import creations
+    from mural.utils import creation
+
+    path = Path(args.folder).expanduser().resolve()
+    odd: list[str] = []
+    if path.is_file() and path.suffix.lower() == creations.ENDING:
+        try:
+            made, wrong = creations.inspect(path).made, []
+        except creation.CreationError as exc:
+            made, wrong = None, exc.mistakes
+    else:
+        made, wrong, odd = creation.check(path)
+    for text in wrong:
+        print(f"Mistake: {text}")
+    for text in odd:
+        print(f"Note: {text}")
+    if wrong or made is None:
+        print(f"\n{path.name} can't be used yet: {len(wrong)} mistake{'s' if len(wrong) != 1 else ''}.")
+        return 1
+    print(f"{path.name} is fine: “{made.name}”, a {made.type}, rated {made.age_rating}.")
+    return 0
 
 
 def cmd_random(_args: argparse.Namespace) -> int:
@@ -397,6 +423,12 @@ def build_parser() -> argparse.ArgumentParser:
     # now-playing
     sub.add_parser("now-playing", help="Show MPRIS now-playing info")
 
+    # create
+    p_create = sub.add_parser("create", help="For people who make wallpapers")
+    create_sub = p_create.add_subparsers(dest="create_command", metavar="SUBCOMMAND", required=True)
+    p_check = create_sub.add_parser("check", help="Explain mistakes in a wallpaper folder with a mural.json")
+    p_check.add_argument("folder", help="The folder, or a .mural file")
+
     # login-background
     p_login = sub.add_parser(
         "login-background", aliases=["sddm-capture"], help="Show the current wallpaper on the login screen")
@@ -455,6 +487,7 @@ def main(argv: list[str] | None = None) -> None:
         "next": cmd_next,
         "previous": cmd_previous,
         "random": cmd_random,
+        "create": cmd_create_check,
         "status": cmd_status,
         "monitors": cmd_monitors,
         "palette": cmd_palette,
