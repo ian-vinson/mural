@@ -36,19 +36,20 @@ import logging
 import subprocess
 import sys
 import time
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
+from PySide6.QtCore import Qt
 from PySide6.QtGui import QAction, QIcon
 from PySide6.QtWidgets import (
     QApplication,
-    QLabel,
-    QMainWindow,
     QMenu,
     QMessageBox,
     QSystemTrayIcon,
-    QVBoxLayout,
     QWidget,
 )
+
+if TYPE_CHECKING:
+    from mural.gui.mainwindow import MainWindow
 
 logger = logging.getLogger(__name__)
 
@@ -163,91 +164,37 @@ def _ensure_service_running(parent_widget: QWidget | None = None) -> Any | None:
     proc = _start_service_subprocess()
     if proc is None:
         msg = (
-            "Could not start the Mural Core Service.\n\n"
-            "Make sure mural-core is installed, or run:\n"
-            "  python -m mural.core.service\n"
-            "in a separate terminal."
+            "Mural's helper, which shows the wallpapers, couldn't be started.\n\n"
+            "Make sure mural-core is installed, or run this in a terminal to see what's wrong:\n"
+            "  python -m mural.core.service"
         )
-        QMessageBox.critical(parent_widget, "Mural — Service Error", msg)
+        QMessageBox.critical(parent_widget, "Helper Not Started", msg)
         return None
 
     if not _wait_for_service():
         msg = (
-            "The Mural Core Service started but did not appear on the D-Bus "
+            "Mural's helper, which shows the wallpapers, was started but didn't answer "
             f"within {_SERVICE_WAIT_TIMEOUT:.0f} seconds.\n\n"
-            "Check the service logs:\n"
+            "To see what's wrong, run this in a terminal:\n"
             "  journalctl --user -u mural-core.service -f\n"
             "or:\n"
             "  python -m mural.core.service --debug"
         )
-        QMessageBox.critical(parent_widget, "Mural — Service Timeout", msg)
+        QMessageBox.critical(parent_widget, "Helper Doesn't Answer", msg)
         return None
 
     return _connect_to_service()
 
 
 # ---------------------------------------------------------------------------
-# Placeholder main window (replaced by gui/mainwindow.py in Phase 3)
-# ---------------------------------------------------------------------------
-
-class _PlaceholderWindow(QMainWindow):
-    """Minimal window shown until the full GUI is implemented in Phase 3."""
-
-    def __init__(self, core_proxy: Any | None) -> None:
-        super().__init__()
-        self._core = core_proxy
-        self.setWindowTitle(f"Mural {APP_VERSION}")
-        self.setMinimumSize(640, 480)
-        self._build_ui()
-
-    def _build_ui(self) -> None:
-        central = QWidget()
-        self.setCentralWidget(central)
-        layout = QVBoxLayout(central)
-
-        if self._core is not None:
-            try:
-                status = self._core.GetStatus()
-                desktop = str(status.get("desktop", "unknown"))
-                session = str(status.get("session", "unknown"))
-                running = bool(status.get("running", False))
-                monitors: list[str] = self._core.GetMonitors()
-                info = (
-                    f"Core Service: connected\n"
-                    f"Desktop: {desktop}   Session: {session}\n"
-                    f"lwe running: {running}\n"
-                    f"Monitors: {', '.join(monitors) or '(none detected)'}\n\n"
-                    "Full GUI coming in Phase 3.\n"
-                    "Use SetWallpaper via D-Bus to test rendering:\n\n"
-                    "  from dasbus.connection import SessionMessageBus\n"
-                    "  bus = SessionMessageBus()\n"
-                    "  core = bus.get_proxy('com.mural.Core', '/com/mural/Core')\n"
-                    "  core.SetWallpaper('DP-3', '/path/to/wallpaper')"
-                )
-            except Exception as exc:
-                info = f"Core Service connected but status call failed:\n{exc}"
-        else:
-            info = (
-                "Core Service: NOT connected\n\n"
-                "Wallpapers cannot be applied without the Core Service.\n"
-                "Start it with:  python -m mural.core.service --debug"
-            )
-
-        label = QLabel(info)
-        label.setWordWrap(True)
-        label.setMargin(24)
-        layout.addWidget(label)
-
-
-# ---------------------------------------------------------------------------
 # System tray
 # ---------------------------------------------------------------------------
 
-def _build_tray(app: QApplication, window: QMainWindow) -> QSystemTrayIcon:
+def _build_tray(app: QApplication, window: MainWindow) -> QSystemTrayIcon:
     """Create and return the system tray icon with its context menu.
 
     Args:
-        app: The running :class:`QApplication` (used for quit action).
+        app: The running :class:`QApplication` (the icon's parent).
         window: The main window to show/hide from the tray.
 
     Returns:
@@ -255,35 +202,35 @@ def _build_tray(app: QApplication, window: QMainWindow) -> QSystemTrayIcon:
     """
     tray = QSystemTrayIcon(app)
 
-    # Fallback to a named theme icon; a custom icon is added in Phase 3.
     icon = QIcon.fromTheme("video-display", QIcon.fromTheme("preferences-desktop-wallpaper"))
     tray.setIcon(icon)
     tray.setToolTip(f"Mural {APP_VERSION}")
 
+    def open_window() -> None:
+        window.setWindowState(window.windowState() & ~Qt.WindowState.WindowMinimized)
+        window.show()
+        window.raise_()
+        window.activateWindow()
+
     menu = QMenu()
 
     open_action = QAction("Open Mural", menu)
-    open_action.triggered.connect(window.show)
-    open_action.triggered.connect(window.raise_)
+    open_action.triggered.connect(open_window)
     menu.addAction(open_action)
 
-    for name in ("pause_action", "stop_action", "mute_action", "icons_action"):
-        if hasattr(window, name):
-            menu.addAction(getattr(window, name))
-
+    menu.addActions([
+        window.next_action, window.pause_action, window.stop_action, window.mute_action, window.icons_action,
+    ])
     menu.addSeparator()
-
-    quit_action = QAction("Quit", menu)
-    quit_action.triggered.connect(app.quit)
-    menu.addAction(quit_action)
+    menu.addActions([window.close_action, window.quit_action])
 
     tray.setContextMenu(menu)
+    window.tray = tray
 
     # Double-click restores the window.
     def _on_tray_activated(reason: QSystemTrayIcon.ActivationReason) -> None:
         if reason == QSystemTrayIcon.ActivationReason.DoubleClick:
-            window.show()
-            window.raise_()
+            open_window()
 
     tray.activated.connect(_on_tray_activated)
 
@@ -333,7 +280,7 @@ def _run_screensaver(argv: list[str] | None = None) -> int:
 
     binary = find_lwe_binary()
     if not binary:
-        print("mural: lwe binary not found — cannot run screensaver", file=sys.stderr)
+        print("mural: the engine wasn't found, so there is no screensaver", file=sys.stderr)
         return 1
 
     # Try to get the current wallpaper from the running service.
@@ -415,13 +362,8 @@ def main(argv: list[str] | None = None) -> int:
         logger.warning("Running in degraded mode: Core Service unavailable")
 
     # Build the main window.
-    # Phase 3 will replace _PlaceholderWindow with the real MainWindow.
-    try:
-        from mural.gui.mainwindow import MainWindow  # noqa: PLC0415
-        window: QMainWindow = MainWindow(core_proxy=core_proxy)
-    except (ImportError, Exception) as exc:
-        logger.debug("MainWindow not yet implemented (%s) — using placeholder", exc)
-        window = _PlaceholderWindow(core_proxy=core_proxy)
+    from mural.gui.mainwindow import MainWindow  # noqa: PLC0415
+    window = MainWindow(core_proxy=core_proxy)
 
     # System tray.
     tray: QSystemTrayIcon | None = None
@@ -434,8 +376,7 @@ def main(argv: list[str] | None = None) -> int:
 
     if not args.minimized:
         window.show()
-        if hasattr(window, "welcome_if_new"):
-            window.welcome_if_new()
+        window.welcome_if_new()
 
     logger.info("Mural GUI ready")
     from mural.gui.workers import leave  # noqa: PLC0415

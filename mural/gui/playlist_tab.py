@@ -40,6 +40,7 @@ from PySide6.QtWidgets import (
 )
 
 from mural.backend import transitions
+from mural.gui import look
 from mural.gui.transition_picker import TransitionPicker, can_show_transitions
 from mural.gui.wallpaper_card import WallpaperInfo
 
@@ -94,10 +95,8 @@ def _load_icon(wallpaper_path: str) -> QIcon | None:
             reader.setAutoTransform(True)
             img = reader.read()
             if not img.isNull():
-                px = QPixmap.fromImage(img).scaled(
-                    _THUMB_W, _THUMB_H,
-                    Qt.AspectRatioMode.KeepAspectRatioByExpanding,
-                    Qt.TransformationMode.SmoothTransformation,
+                px = look.fitted(
+                    QPixmap.fromImage(img), _THUMB_W, _THUMB_H, Qt.AspectRatioMode.KeepAspectRatioByExpanding
                 )
                 return QIcon(px)
     return None
@@ -148,26 +147,23 @@ class PlaylistTab(QWidget):
         layout.setSpacing(6)
 
         header = QLabel("Playlists")
-        header.setStyleSheet("font-weight: bold; font-size: 13px; color: #e0e0e0;")
+        look.text(header, "plain", bold=True)
         layout.addWidget(header)
 
         self._pl_list = QListWidget()
-        self._pl_list.setStyleSheet(
-            "QListWidget { background: #141421; border: 1px solid #2a2a2a; }"
-            "QListWidget::item { color: #e0e0e0; padding: 6px 8px; }"
-            "QListWidget::item:selected { background: #2979FF; color: #fff; }"
-        )
+        self._pl_list.setSpacing(2)
+        self._pl_list.setAccessibleName("Playlists")
         self._pl_list.currentItemChanged.connect(self._on_playlist_selected)
         layout.addWidget(self._pl_list, 1)
 
         btn_row = QHBoxLayout()
         new_btn = QPushButton("+ New")
-        new_btn.setFixedHeight(28)
+        new_btn.setMinimumHeight(28)
         new_btn.clicked.connect(self._create_playlist)
         btn_row.addWidget(new_btn)
 
         self._del_btn = QPushButton("Delete")
-        self._del_btn.setFixedHeight(28)
+        self._del_btn.setMinimumHeight(28)
         self._del_btn.setEnabled(False)
         self._del_btn.clicked.connect(self._delete_playlist)
         btn_row.addWidget(self._del_btn)
@@ -176,7 +172,7 @@ class PlaylistTab(QWidget):
 
         self._status_label = QLabel()
         self._status_label.setWordWrap(True)
-        self._status_label.setStyleSheet("color: #888; font-size: 10px;")
+        look.text(self._status_label, "muted", 10)
         layout.addWidget(self._status_label)
 
         return w
@@ -192,7 +188,7 @@ class PlaylistTab(QWidget):
         # Empty-state hint shown when nothing is selected.
         self._empty_label = QLabel("Select or create a playlist")
         self._empty_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        self._empty_label.setStyleSheet("color: #555; font-size: 13px;")
+        look.text(self._empty_label, "muted")
         layout.addWidget(self._empty_label)
 
         # Editor widget (hidden when nothing selected).
@@ -206,7 +202,8 @@ class PlaylistTab(QWidget):
         name_row = QHBoxLayout()
         name_row.addWidget(QLabel("Name:"))
         self._name_edit = QLineEdit()
-        self._name_edit.setFixedHeight(28)
+        self._name_edit.setAccessibleName("Name")
+        self._name_edit.setMinimumHeight(28)
         self._name_edit.editingFinished.connect(self._on_name_changed)
         name_row.addWidget(self._name_edit)
         ed_layout.addLayout(name_row)
@@ -220,13 +217,14 @@ class PlaylistTab(QWidget):
         opts_row.addSpacing(20)
         opts_row.addWidget(QLabel("Interval:"))
         self._interval_spin = QSpinBox()
+        self._interval_spin.setAccessibleName("Interval")
         self._interval_spin.setRange(0, 1440)
         self._interval_spin.setSuffix(" min")
-        self._interval_spin.setFixedWidth(90)
-        self._interval_spin.setToolTip("0 = use the global setting in Settings → Playlist")
+        self._interval_spin.setFixedWidth(look.grown(90))
+        self._interval_spin.setToolTip("0 = as chosen in Settings, on the page “Changing wallpapers”")
         self._interval_spin.valueChanged.connect(self._on_interval_changed)
         opts_row.addWidget(self._interval_spin)
-        opts_row.addWidget(QLabel("(0 = global)"))
+        opts_row.addWidget(QLabel("(0 = as in Settings)"))
         opts_row.addStretch()
         ed_layout.addLayout(opts_row)
 
@@ -254,12 +252,8 @@ class PlaylistTab(QWidget):
         self._wp_list.setIconSize(QSize(_THUMB_W, _THUMB_H))
         self._wp_list.setSpacing(2)
         self._wp_list.setAlternatingRowColors(True)
-        self._wp_list.setStyleSheet(
-            "QListWidget { background: #141421; border: 1px solid #2a2a2a; }"
-            "QListWidget::item { color: #e0e0e0; padding: 3px 6px; height: 50px; }"
-            "QListWidget::item:selected { background: #2979FF; color: #fff; }"
-            "QListWidget::item:alternate { background: #1A1A2E; }"
-        )
+        self._wp_list.setAccessibleName("Wallpapers in this playlist")
+        self._wp_list.setTabKeyNavigation(False)
         self._wp_list.setDragDropMode(QAbstractItemView.DragDropMode.InternalMove)
         self._wp_list.setDefaultDropAction(Qt.DropAction.MoveAction)
         self._wp_list.currentRowChanged.connect(self._on_wp_row_changed)
@@ -271,7 +265,7 @@ class PlaylistTab(QWidget):
             "No wallpapers yet — add from the Library tab or click Add"
         )
         self._wp_empty_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        self._wp_empty_label.setStyleSheet("color: #555; font-size: 12px;")
+        look.text(self._wp_empty_label, "muted", 12)
         self._wp_empty_label.hide()
 
         wp_layout.addWidget(self._wp_list, 1)
@@ -281,9 +275,10 @@ class PlaylistTab(QWidget):
         dur_row = QHBoxLayout()
         dur_row.addWidget(QLabel("Duration for selected:"))
         self._item_dur_spin = QSpinBox()
+        self._item_dur_spin.setAccessibleName("Duration for selected")
         self._item_dur_spin.setRange(0, 1440)
         self._item_dur_spin.setSuffix(" min")
-        self._item_dur_spin.setFixedWidth(90)
+        self._item_dur_spin.setFixedWidth(look.grown(90))
         self._item_dur_spin.setToolTip("0 = use playlist default interval")
         self._item_dur_spin.setEnabled(False)
         self._item_dur_spin.valueChanged.connect(self._on_item_duration_changed)
@@ -303,12 +298,16 @@ class PlaylistTab(QWidget):
         wp_btn_row.addWidget(import_btn)
 
         up_btn = QPushButton("↑")
-        up_btn.setFixedWidth(32)
+        up_btn.setToolTip("Move up")
+        up_btn.setAccessibleName("Move up")
+        up_btn.setFixedWidth(look.grown(32))
         up_btn.clicked.connect(self._move_up)
         wp_btn_row.addWidget(up_btn)
 
         down_btn = QPushButton("↓")
-        down_btn.setFixedWidth(32)
+        down_btn.setToolTip("Move down")
+        down_btn.setAccessibleName("Move down")
+        down_btn.setFixedWidth(look.grown(32))
         down_btn.clicked.connect(self._move_down)
         wp_btn_row.addWidget(down_btn)
 
@@ -320,7 +319,7 @@ class PlaylistTab(QWidget):
         wp_layout.addLayout(wp_btn_row)
 
         self._wp_status = QLabel()
-        self._wp_status.setStyleSheet("color: #888; font-size: 11px;")
+        look.text(self._wp_status, "muted", 11)
         wp_layout.addWidget(self._wp_status)
 
         ed_layout.addWidget(wp_box, 1)
@@ -340,7 +339,7 @@ class PlaylistTab(QWidget):
                 self._playlists = json.loads(self._core.GetPlaylists())
                 self._status_label.setText("")
             except Exception as exc:
-                self._status_label.setText(f"GetPlaylists error: {exc}")
+                self._status_label.setText(f"The playlists couldn't be read: {exc}")
             try:
                 self._monitor_names = list(self._core.GetMonitors())
             except Exception:
@@ -402,7 +401,7 @@ class PlaylistTab(QWidget):
 
         if not self._monitor_names:
             lbl = QLabel("No monitors detected")
-            lbl.setStyleSheet("color: #555;")
+            look.text(lbl, "muted")
             self._mon_layout.addWidget(lbl)
 
         self._mon_layout.addStretch()

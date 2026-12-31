@@ -37,6 +37,7 @@ from PySide6.QtWidgets import (
 
 from mural.core import options
 from mural.core.options import WallpaperOptions
+from mural.gui import look
 from mural.gui.presets import PresetsButton
 from mural.gui.shortcut_button import ShortcutButton
 from mural.utils.conditions import holds
@@ -119,7 +120,7 @@ class Number(QWidget):
         self.box.setSingleStep(self._step)
         self.box.setSuffix(unit)
         self.box.setKeyboardTracking(False)
-        self.box.setFixedWidth(92)
+        self.box.setFixedWidth(look.grown(92))
         for control in (self.slider, self.box):
             control.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
             control.installEventFilter(self._wheel)
@@ -149,6 +150,17 @@ class Number(QWidget):
         self._show_on_slider(self.box.value())
 
 
+def _name(control: QWidget, name: str) -> None:
+    """Tell screen readers the *name* that is written beside *control*."""
+    if isinstance(control, Number):
+        control.slider.setAccessibleName(name)
+        control.box.setAccessibleName(name)
+    elif isinstance(control, FilePicker):
+        control.button.setAccessibleName(name)
+    else:
+        control.setAccessibleName(name)
+
+
 class ColourButton(QPushButton):
     """Shows a colour and lets it be changed, live."""
 
@@ -157,12 +169,12 @@ class ColourButton(QPushButton):
     def __init__(self) -> None:
         super().__init__()
         self._colour = QColor("black")
-        self.setFixedSize(64, 24)
+        self.setFixedSize(look.grown(64), look.grown(24))
         self.clicked.connect(self._choose)
 
     def set_colour(self, colour: QColor) -> None:
         self._colour = colour
-        self.setStyleSheet(f"background: {colour.name()}; border: 1px solid #666; border-radius: 4px;")
+        self.setStyleSheet(f"background: {colour.name()}; border: 1px solid palette(mid); border-radius: 4px;")
 
     def _choose(self) -> None:
         before = self._colour
@@ -191,8 +203,9 @@ class FilePicker(QWidget):
         self.button.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Fixed)
         self.button.clicked.connect(self._choose)
         self.clear = QPushButton("✕")
-        self.clear.setFixedWidth(28)
+        self.clear.setFixedWidth(look.grown(28))
         self.clear.setToolTip("Use none")
+        self.clear.setAccessibleName("Use none")
         self.clear.clicked.connect(lambda: self._set(""))
         row = QHBoxLayout(self)
         row.setContentsMargins(0, 0, 0, 0)
@@ -315,9 +328,9 @@ class PositionPreview(QWidget):
         painter = QPainter(self)
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)
         painter.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform)
-        painter.fillRect(self.rect(), QColor("#1A1A1A"))
+        painter.fillRect(self.rect(), look.mixed(0.08))
         if self._pixmap.isNull():
-            painter.setPen(QColor("#888"))
+            painter.setPen(look.colour("muted"))
             painter.drawText(self.rect(), Qt.AlignmentFlag.AlignCenter, self._text)
             if not self._editable:
                 return
@@ -331,7 +344,9 @@ class PositionPreview(QWidget):
         painter.fillRect(screen, QColor(self._display.get("border") or "#000000"))
         self._draw(painter, target)
         painter.restore()
-        painter.setPen(QPen(QColor("#2979FF" if self.hasFocus() else "#777"), 2))
+        painter.setPen(
+            QPen(self.palette().highlight(), 3) if self.hasFocus() else QPen(look.mixed(0.5), 2)
+        )
         painter.drawRect(screen)
 
     def _draw(self, painter: QPainter, target: QRectF) -> None:
@@ -436,7 +451,7 @@ class OptionsPanel(QWidget):
         layout.addWidget(self.presets)
         self._note = QLabel()
         self._note.setWordWrap(True)
-        self._note.setStyleSheet("font-size: 11px; color: #FFB74D;")
+        look.text(self._note, "warning", 11)
         self._note.hide()
         self.display_reset = self._heading(layout, "Display", self.reset_display)
         layout.addWidget(self._note)
@@ -460,7 +475,7 @@ class OptionsPanel(QWidget):
     def _heading(layout: QVBoxLayout, text: str, reset: Callable[[], None]) -> QPushButton:
         row = QHBoxLayout()
         label = QLabel(text)
-        label.setStyleSheet("font-size: 13px; font-weight: bold; color: #e0e0e0;")
+        look.text(label, "plain", bold=True)
         button = QPushButton("Reset")
         _make_small(button)
         button.setToolTip(f"Put everything under “{text}” back to its default")
@@ -482,12 +497,13 @@ class OptionsPanel(QWidget):
         def add(label: str, control: QWidget, *keys: str) -> None:
             row = grid.rowCount()
             name = QLabel(label)
-            name.setStyleSheet("font-size: 12px; color: #ccc;")
+            look.text(name, "plain", 12)
             grid.addWidget(name, row, 0)
             grid.addWidget(control, row, 1)
             for key in keys:
                 self._display_rows[key] = control
             control.setProperty("name_label", name)
+            _name(control, label)
 
         self.scaling = QComboBox()
         for label, value in _SCALINGS:
@@ -519,7 +535,7 @@ class OptionsPanel(QWidget):
         for i, (y, x) in enumerate((y, x) for y in (0, 50, 100) for x in (0, 50, 100)):
             button = QPushButton(arrows[i])
             button.setCheckable(True)
-            button.setFixedSize(30, 20)
+            button.setFixedSize(look.grown(30), look.grown(20))
             button.setToolTip(f"{names[y][1]} {names[x][0]}".capitalize())
             button.setAccessibleName(button.toolTip())
             _make_small(button)
@@ -565,6 +581,7 @@ class OptionsPanel(QWidget):
         row = QHBoxLayout(border)
         row.setContentsMargins(0, 0, 0, 0)
         self.border = ColourButton()
+        self.border.setAccessibleName("Colour of the border")
         self.border.changed.connect(lambda colour: self._choose_display("border", colour.name()))
         row.addWidget(self.border)
         own = QPushButton("Wallpaper's own")
@@ -660,13 +677,13 @@ class OptionsPanel(QWidget):
 
         if option.type == "group":
             heading = QLabel(option.label)
-            heading.setStyleSheet("font-size: 12px; font-weight: bold; color: #9ab; padding-top: 6px;")
+            look.text(heading, "muted", 12, bold=True)
             heading.setWordWrap(True)
             return heading
         if option.type == "divider":
             line = QFrame()
             line.setFrameShape(QFrame.Shape.HLine)
-            line.setStyleSheet("color: #333;")
+            line.setFrameShadow(QFrame.Shadow.Sunken)
             return line
         if option.type == "image":
             picture = QPixmap(option.image)
@@ -686,7 +703,7 @@ class OptionsPanel(QWidget):
             text = QLabel(option.label)
             text.setTextFormat(Qt.TextFormat.PlainText)
             text.setWordWrap(True)
-            text.setStyleSheet("font-size: 11px; color: #999;")
+            look.text(text, "muted", 11)
             return text
         if option.type == "bool":
             box = QCheckBox(option.label.replace("&", "&&"))
@@ -744,10 +761,11 @@ class OptionsPanel(QWidget):
         layout.setSpacing(1)
         name = QLabel(option.label)
         name.setTextFormat(Qt.TextFormat.PlainText)
-        name.setStyleSheet("font-size: 12px; color: #ccc;")
+        look.text(name, "plain", 12)
         name.setWordWrap(True)
         layout.addWidget(name)
         layout.addWidget(control)
+        _name(control, option.label)
         return row
 
     def _choose_property(self, option: WallpaperProperty, value: str, delay: int) -> None:

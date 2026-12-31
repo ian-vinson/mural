@@ -59,7 +59,8 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from mural.gui.wallpaper_card import WallpaperCard, WallpaperInfo
+from mural.gui import look
+from mural.gui.wallpaper_card import CardKeys, WallpaperCard, WallpaperInfo
 from mural.gui.workers import Worker
 
 # Default platform API base URL; overridden by config in Phase 4.
@@ -359,12 +360,13 @@ class PlatformTab(QWidget):
         self._search = QLineEdit()
         self._search.setPlaceholderText("Search platform…")
         self._search.setClearButtonEnabled(True)
-        self._search.setFixedHeight(30)
+        self._search.setMinimumHeight(30)
         self._search.returnPressed.connect(lambda: self._load_page(reset=True))
         toolbar.addWidget(self._search, 1)
 
         self._sort_combo = QComboBox()
-        self._sort_combo.setFixedHeight(30)
+        self._sort_combo.setAccessibleName("Sort by")
+        self._sort_combo.setMinimumHeight(30)
         for label, key in (("Newest", "newest"), ("Popular", "popular"), ("Trending", "trending")):
             self._sort_combo.addItem(label, key)
         self._sort_combo.currentIndexChanged.connect(lambda _: self._load_page(reset=True))
@@ -375,13 +377,14 @@ class PlatformTab(QWidget):
             btn = QPushButton(label)
             btn.setCheckable(True)
             btn.setChecked(key == "all")
-            btn.setFixedHeight(30)
+            btn.setMinimumHeight(30)
             btn.clicked.connect(lambda checked, k=key: self._set_type_filter(k))
             setattr(self, f"_btn_{key}", btn)
             toolbar.addWidget(btn)
 
         refresh_btn = QPushButton("↻")
-        refresh_btn.setFixedSize(30, 30)
+        refresh_btn.setAccessibleName("Refresh")
+        refresh_btn.setFixedSize(look.grown(30), look.grown(30))
         refresh_btn.setToolTip("Refresh")
         refresh_btn.clicked.connect(lambda: self._load_page(reset=True))
         toolbar.addWidget(refresh_btn)
@@ -396,16 +399,16 @@ class PlatformTab(QWidget):
 
         icon = QLabel("🌐")
         icon.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        icon.setStyleSheet("font-size: 48px;")
+        look.text(icon, "plain", 48)
         layout.addWidget(icon)
 
         msg = QLabel("Could not reach the Mural platform.\nCheck your internet connection.")
         msg.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        msg.setStyleSheet("color: #888; font-size: 13px;")
+        look.text(msg, "muted")
         layout.addWidget(msg)
 
         retry_btn = QPushButton("Retry")
-        retry_btn.setFixedWidth(120)
+        retry_btn.setFixedWidth(look.grown(120))
         retry_btn.clicked.connect(lambda: self._load_page(reset=True))
         layout.addWidget(retry_btn, alignment=Qt.AlignmentFlag.AlignCenter)
 
@@ -418,12 +421,12 @@ class PlatformTab(QWidget):
 
         spinner = QLabel("Loading…")
         spinner.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        spinner.setStyleSheet("color: #888; font-size: 14px;")
+        look.text(spinner, "muted", 14)
         layout.addWidget(spinner)
 
         bar = QProgressBar()
         bar.setMaximum(0)
-        bar.setFixedWidth(200)
+        bar.setFixedWidth(look.grown(200))
         layout.addWidget(bar, alignment=Qt.AlignmentFlag.AlignCenter)
 
         return page
@@ -434,12 +437,14 @@ class PlatformTab(QWidget):
         layout.setContentsMargins(0, 0, 0, 0)
 
         self._grid_widget = QWidget()
+        self._keys = CardKeys(self._grid_widget)
         self._grid_layout = QVBoxLayout(self._grid_widget)
         self._grid_layout.setContentsMargins(0, 0, 0, 0)
         self._grid_layout.setSpacing(0)
 
         scroll = QScrollArea()
         scroll.setWidget(self._grid_widget)
+        scroll.setFocusPolicy(Qt.FocusPolicy.NoFocus)  # its cards have it
         scroll.setWidgetResizable(True)
         scroll.setFrameShape(QFrame.Shape.NoFrame)
         scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
@@ -451,25 +456,25 @@ class PlatformTab(QWidget):
         bar = QHBoxLayout()
 
         self._status_label = QLabel()
-        self._status_label.setStyleSheet("color: #888; font-size: 11px;")
+        look.text(self._status_label, "muted", 11)
         bar.addWidget(self._status_label)
 
         bar.addStretch()
 
         self._dl_progress = QProgressBar()
-        self._dl_progress.setFixedWidth(160)
+        self._dl_progress.setFixedWidth(look.grown(160))
         self._dl_progress.setFixedHeight(14)
         self._dl_progress.setTextVisible(False)
         self._dl_progress.hide()
         bar.addWidget(self._dl_progress)
 
         self._dl_label = QLabel()
-        self._dl_label.setStyleSheet("color: #888; font-size: 11px;")
+        look.text(self._dl_label, "muted", 11)
         self._dl_label.hide()
         bar.addWidget(self._dl_label)
 
         self._load_more_btn = QPushButton("Load More")
-        self._load_more_btn.setFixedHeight(28)
+        self._load_more_btn.setMinimumHeight(28)
         self._load_more_btn.hide()
         self._load_more_btn.clicked.connect(self._load_next_page)
         bar.addWidget(self._load_more_btn)
@@ -487,6 +492,7 @@ class PlatformTab(QWidget):
 
         if reset:
             self._current_page = 1
+            self._keys.clear()
             self._cards.clear()
             self._raw_items.clear()
             self._selected_card = None
@@ -537,6 +543,7 @@ class PlatformTab(QWidget):
             card.selected.connect(self._on_card_selected)
             card.apply_requested.connect(self.wallpaper_apply_requested)
             self._cards.append(card)
+            self._keys.add(card)
             row_layout.addWidget(card)
 
             thumb_url = raw.get("thumbnail_url") or ""

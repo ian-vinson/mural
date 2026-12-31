@@ -35,7 +35,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import ClassVar
 
-from PySide6.QtCore import QRect, QSize, Qt, Signal
+from PySide6.QtCore import QEvent, QObject, QPoint, QRect, QRectF, QSize, Qt, QTimer, Signal
 from PySide6.QtGui import (
     QColor,
     QFont,
@@ -43,39 +43,45 @@ from PySide6.QtGui import (
     QImageReader,
     QPainter,
     QPainterPath,
+    QPen,
     QPixmap,
 )
-from PySide6.QtWidgets import QMenu, QSizePolicy, QWidget
+from PySide6.QtWidgets import QMenu, QScrollArea, QSizePolicy, QWidget
 
 from mural.core import options
 from mural.core.library import UNRATED
+from mural.gui import look
 from mural.utils.properties import has_properties
 from mural.utils.workshop import workshop_id
 
 # Card geometry constants
 _CARD_W = 200
-_CARD_H = 150
 _THUMB_H = 115       # height of the thumbnail area
 _BADGE_MARGIN = 6    # distance from top-right corner to badge edge
 _CORNER_RADIUS = 6
+
+
+def card_height() -> int:
+    """The picture and, below it, the name in the desktop's font."""
+    return _THUMB_H + max(35, QFontMetrics(look.font(12)).height() + 14)
+
 
 # The star, in the bottom-right corner of the thumbnail
 _STAR = QRect(_CARD_W - 32, _THUMB_H - 30, 28, 26)
 
 # Badge colours per wallpaper type
 _BADGE_COLOURS: dict[str, QColor] = {
-    "video": QColor("#2979FF"),
-    "scene": QColor("#00C853"),
-    "web":   QColor("#FF6D00"),
-    "image": QColor("#757575"),
+    "video": QColor("#1F5FD0"),
+    "scene": QColor("#1B7F3B"),
+    "web":   QColor("#B84700"),
+    "image": QColor("#616161"),
 }
 _BADGE_DEFAULT = QColor("#455A64")
 
 # Hover overlay
 _HOVER_OVERLAY = QColor(0, 0, 0, 130)
 
-# Selection highlight border
-_SELECT_COLOUR = QColor("#2979FF")
+# The borders of the selected card, and of the one the keyboard is on
 _SELECT_WIDTH = 2
 
 
@@ -139,6 +145,90 @@ def _format_size(size_bytes: int) -> str:
 # Wallpaper card widget
 # ---------------------------------------------------------------------------
 
+def _covering(picture: QPixmap) -> QPixmap:
+    """*picture*, just large enough to cover the thumbnail's area."""
+    return look.fitted(picture, _CARD_W, _THUMB_H, Qt.AspectRatioMode.KeepAspectRatioByExpanding)
+
+
+class CardKeys(QObject):
+    """Moves between the cards on *area* with the arrow keys.
+
+    For the Tab key they are one stop, or it would take hundreds to get past a library.
+    """
+
+    def __init__(self, area: QWidget) -> None:
+        super().__init__(area)
+        self._area = area
+        self._cards: list[WallpaperCard] = []
+        self._here: WallpaperCard | None = None
+        self._left_at: int | None = None
+        # Not for every card on the way while a key is held down.
+        self._select = QTimer(self)
+        self._select.setSingleShot(True)
+        self._select.setInterval(150)
+        self._select.timeout.connect(self._select_here)
+
+    def add(self, card: WallpaperCard) -> None:
+        card.keys = self
+        self._cards.append(card)
+        if self._here is None:
+            self.arrived(card)
+
+    def clear(self) -> None:
+        """Forget the cards, but not where the keyboard was, for :meth:`come_back`."""
+        self._left_at = next((i for i, card in enumerate(self._cards) if card.hasFocus()), self._left_at)
+        self._select.stop()
+        for card in self._cards:
+            card.keys = None
+        self._cards.clear()
+        self._here = None
+
+    def come_back(self) -> None:
+        """Put the keyboard back where it was, if the cards were replaced under it."""
+        if self._left_at is not None and self._cards:
+            self._go(self._cards[min(self._left_at, len(self._cards) - 1)])
+        self._left_at = None
+
+    def arrived(self, card: WallpaperCard) -> None:
+        """Make *card* the one the Tab key goes to."""
+        if self._here is not None:
+            self._here.setFocusPolicy(Qt.FocusPolicy.ClickFocus)
+        self._here = card
+        card.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
+
+    def move(self, card: WallpaperCard, key: int) -> bool:
+        """Go from *card* where *key* leads. ``False`` if it isn't a key for this."""
+        at, last = self._cards.index(card), len(self._cards) - 1
+        tops = [c.mapTo(self._area, QPoint()).y() for c in self._cards]
+        columns = max(1, tops.count(tops[0]))
+        steps = {
+            Qt.Key.Key_Left: -1, Qt.Key.Key_Right: 1, Qt.Key.Key_Up: -columns, Qt.Key.Key_Down: columns,
+            Qt.Key.Key_PageUp: -3 * columns, Qt.Key.Key_PageDown: 3 * columns,
+            Qt.Key.Key_Home: -at, Qt.Key.Key_End: last - at,
+        }
+        if key not in steps:
+            return False
+        to = at + steps[key]
+        if key == Qt.Key.Key_Up and to < 0:
+            to = at
+        elif key == Qt.Key.Key_Down and to > last and tops[at] == tops[last]:
+            to = at
+        self._go(self._cards[max(0, min(last, to))])
+        self._select.start()
+        return True
+
+    def _go(self, card: WallpaperCard) -> None:
+        card.setFocus(Qt.FocusReason.TabFocusReason)
+        parent = self._area.parentWidget()
+        scroll = parent.parentWidget() if parent else None
+        if isinstance(scroll, QScrollArea):
+            scroll.ensureWidgetVisible(card, 0, 12)
+
+    def _select_here(self) -> None:
+        if self._here is not None:
+            self._here.selected.emit(self._here.info)
+
+
 class WallpaperCard(QWidget):
     """A single wallpaper tile for use in the library and platform grids.
 
@@ -159,8 +249,6 @@ class WallpaperCard(QWidget):
     # Emitted to show the wallpaper's page in the Steam Workshop.
     workshop_requested: ClassVar[Signal] = Signal(WallpaperInfo)
 
-    _PLACEHOLDER: QPixmap | None = None  # shared across all instances
-
     def __init__(
         self,
         info: WallpaperInfo,
@@ -178,10 +266,14 @@ class WallpaperCard(QWidget):
         self._thumbnail = thumbnail
         self._hovered = False
         self._selected = False
+        self._keyboard_here = False
+        self.keys: CardKeys | None = None
         self._has_props = self._check_has_props()
         self._has_custom_options = self._check_has_custom_options()
 
-        self.setFixedSize(_CARD_W, _CARD_H)
+        self.setFixedSize(_CARD_W, card_height())
+        self.setFocusPolicy(Qt.FocusPolicy.ClickFocus)
+        self.setAccessibleName(f"{info.name}, {info.type_label().lower()}")
         self.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed)
         self.setCursor(Qt.CursorShape.PointingHandCursor)
         self.setMouseTracking(True)
@@ -239,12 +331,7 @@ class WallpaperCard(QWidget):
         Args:
             pixmap: The thumbnail image to display.
         """
-        self._thumbnail = pixmap.scaled(
-            _CARD_W,
-            _THUMB_H,
-            Qt.AspectRatioMode.KeepAspectRatioByExpanding,
-            Qt.TransformationMode.SmoothTransformation,
-        )
+        self._thumbnail = _covering(pixmap)
         self.update()
 
     # ------------------------------------------------------------------
@@ -259,7 +346,7 @@ class WallpaperCard(QWidget):
 
         # Rounded clip region for the whole card.
         clip = QPainterPath()
-        clip.addRoundedRect(0, 0, _CARD_W, _CARD_H, _CORNER_RADIUS, _CORNER_RADIUS)
+        clip.addRoundedRect(0, 0, _CARD_W, self.height(), _CORNER_RADIUS, _CORNER_RADIUS)
         painter.setClipPath(clip)
 
         self._draw_thumbnail(painter)
@@ -284,27 +371,24 @@ class WallpaperCard(QWidget):
         if self._favourite or (self._hovered and self._favourite is not None):
             self._draw_star(painter)
 
+        if self._keyboard_here:
+            self._draw_border(painter, look.colour("plain"), 0)
         if self._selected:
-            self._draw_selection_border(painter)
+            self._draw_border(painter, self.palette().highlight().color(), _SELECT_WIDTH if self._keyboard_here else 0)
 
         painter.end()
 
     def _draw_thumbnail(self, p: QPainter) -> None:
-        """Fill the thumbnail area with the pixmap or a dark placeholder."""
+        """Fill the thumbnail area with the pixmap, or say that there is none."""
         if self._thumbnail:
             # Centre-crop the pixmap into the thumbnail area.
-            src_w = self._thumbnail.width()
-            src_h = self._thumbnail.height()
-            x_off = max(0, (src_w - _CARD_W) // 2)
-            y_off = max(0, (src_h - _THUMB_H) // 2)
-            p.drawPixmap(
-                0, 0, _CARD_W, _THUMB_H,
-                self._thumbnail,
-                x_off, y_off, _CARD_W, _THUMB_H,
-            )
+            ratio = self._thumbnail.devicePixelRatio()
+            shown = QRectF(0, 0, _CARD_W * ratio, _THUMB_H * ratio)
+            shown.moveCenter(QRectF(self._thumbnail.rect()).center())
+            p.drawPixmap(QRectF(0, 0, _CARD_W, _THUMB_H), self._thumbnail, shown)
         else:
-            p.fillRect(0, 0, _CARD_W, _THUMB_H, QColor("#1E1E1E"))
-            p.setPen(QColor("#444444"))
+            p.fillRect(0, 0, _CARD_W, _THUMB_H, look.mixed(0.14))
+            p.setPen(look.colour("muted"))
             p.drawText(
                 0, 0, _CARD_W, _THUMB_H,
                 Qt.AlignmentFlag.AlignCenter,
@@ -312,15 +396,14 @@ class WallpaperCard(QWidget):
             )
 
     def _draw_name_bar(self, p: QPainter) -> None:
-        """Draw the dark name bar at the bottom of the card."""
+        """Draw the name at the bottom of the card."""
         bar_top = _THUMB_H
-        bar_h = _CARD_H - _THUMB_H
-        p.fillRect(0, bar_top, _CARD_W, bar_h, QColor("#1A1A2E"))
+        bar_h = self.height() - _THUMB_H
+        p.fillRect(0, bar_top, _CARD_W, bar_h, look.mixed(0.06))
 
-        font = QFont()
-        font.setPixelSize(12)
+        font = look.font(12)
         p.setFont(font)
-        p.setPen(QColor("#E0E0E0"))
+        p.setPen(look.colour("plain"))
 
         fm = QFontMetrics(font)
         text = fm.elidedText(
@@ -433,25 +516,43 @@ class WallpaperCard(QWidget):
         p.setPen(QColor("#FFD54F") if self._favourite else QColor("#E0E0E0"))
         p.drawText(_STAR, Qt.AlignmentFlag.AlignCenter, "★" if self._favourite else "☆")
 
-    def _draw_selection_border(self, p: QPainter) -> None:
-        """Draw a coloured border around the card when selected."""
-        pen = p.pen()
-        pen.setColor(_SELECT_COLOUR)
-        pen.setWidth(_SELECT_WIDTH)
-        p.setPen(pen)
+    def _draw_border(self, p: QPainter, colour: QColor, inside: int) -> None:
+        """Draw a border around the card, *inside* pixels from its edge."""
+        p.setPen(QPen(colour, _SELECT_WIDTH))
         p.setBrush(Qt.BrushStyle.NoBrush)
-        p.drawRoundedRect(
-            _SELECT_WIDTH // 2,
-            _SELECT_WIDTH // 2,
-            _CARD_W - _SELECT_WIDTH,
-            _CARD_H - _SELECT_WIDTH,
-            _CORNER_RADIUS,
-            _CORNER_RADIUS,
-        )
+        edge = inside + _SELECT_WIDTH // 2
+        p.drawRoundedRect(self.rect().adjusted(edge, edge, -edge, -edge), _CORNER_RADIUS, _CORNER_RADIUS)
 
     # ------------------------------------------------------------------
-    # Mouse events
+    # Keyboard and mouse
     # ------------------------------------------------------------------
+
+    def keyPressEvent(self, event) -> None:  # type: ignore[override]  # noqa: N802
+        if event.key() in (Qt.Key.Key_Return, Qt.Key.Key_Enter):
+            self.selected.emit(self._info)
+            self.apply_requested.emit(self._info)
+        elif event.key() == Qt.Key.Key_Space:
+            self.selected.emit(self._info)
+        elif not (self.keys and self.keys.move(self, event.key())):
+            super().keyPressEvent(event)
+
+    def focusInEvent(self, event) -> None:  # type: ignore[override]  # noqa: N802
+        # Somebody who clicks sees where they are.
+        self._keyboard_here = event.reason() != Qt.FocusReason.MouseFocusReason
+        if self.keys:
+            self.keys.arrived(self)
+        self.update()
+        super().focusInEvent(event)
+
+    def focusOutEvent(self, event) -> None:  # type: ignore[override]  # noqa: N802
+        self._keyboard_here = False
+        self.update()
+        super().focusOutEvent(event)
+
+    def changeEvent(self, event) -> None:  # type: ignore[override]  # noqa: N802
+        if event.type() == QEvent.Type.FontChange:
+            self.setFixedSize(_CARD_W, card_height())
+        super().changeEvent(event)
 
     def mousePressEvent(self, event) -> None:  # type: ignore[override]
         if event.button() == Qt.MouseButton.LeftButton:
@@ -488,11 +589,6 @@ class WallpaperCard(QWidget):
 
     def contextMenuEvent(self, event) -> None:  # type: ignore[override]
         menu = QMenu(self)
-        menu.setStyleSheet(
-            "QMenu { background: #1E1E2E; color: #e0e0e0; border: 1px solid #333; }"
-            "QMenu::item:selected { background: #2979FF; color: #fff; }"
-            "QMenu::item { padding: 4px 16px; }"
-        )
         self._fill_menu(menu)
         menu.exec(event.globalPos())
 
@@ -536,17 +632,12 @@ class WallpaperCard(QWidget):
                 px = QPixmap(str(path))
             if px.isNull():
                 return
-            self._thumbnail = px.scaled(
-                _CARD_W,
-                _THUMB_H,
-                Qt.AspectRatioMode.KeepAspectRatioByExpanding,
-                Qt.TransformationMode.SmoothTransformation,
-            )
+            self._thumbnail = _covering(px)
         except Exception:
             pass
 
     def sizeHint(self) -> QSize:  # type: ignore[override]
-        return QSize(_CARD_W, _CARD_H)
+        return QSize(_CARD_W, card_height())
 
     def _check_has_props(self) -> bool:
         """Return True if the author provided options for this wallpaper."""

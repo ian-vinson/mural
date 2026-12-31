@@ -257,7 +257,7 @@ class WelcomeGuide(QDialog):
                 ("Panel on the right", "the options of a wallpaper, and which monitor shows it."),
                 ("Playlist", "change wallpapers by themselves."),
                 ("Settings", "pausing, picture quality and colours."),
-                ("Tray icon", "pause, stop or mute wallpapers."),
+                ("Tray icon", "next wallpaper, pause, stop, mute, and closing Mural."),
             )
         ))
 

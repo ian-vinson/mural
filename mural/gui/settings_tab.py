@@ -50,6 +50,7 @@ from PySide6.QtWidgets import (
     QDialog,
     QFileDialog,
     QFormLayout,
+    QFrame,
     QGroupBox,
     QHBoxLayout,
     QHeaderView,
@@ -77,6 +78,7 @@ from mural.backend.discovery import find_assets_path, find_lwe_binary
 from mural.backend.features import engine_problem
 from mural.backend.runner import DECODERS, RENDER_DEBUG_TYPES
 from mural.core import login_screen
+from mural.gui import look
 from mural.gui.automation import AutomationBox, WallpaperChooser, title_of
 from mural.gui.settings_pages import ALSO, SettingsPages
 from mural.gui.transition_picker import TransitionPicker, can_show_transitions
@@ -336,7 +338,7 @@ def _note(text: str) -> QLabel:
     """A small explanation below a setting."""
     label = QLabel(text)
     label.setWordWrap(True)
-    label.setStyleSheet("color: #888; font-size: 11px;")
+    look.text(label, "muted", 11)
     # In a form it would otherwise be as narrow as its longest word.
     label.setMinimumWidth(420)
     return label
@@ -433,7 +435,7 @@ class SettingsTab(QWidget):
         btn_bar.setContentsMargins(16, 6, 16, 10)
 
         self._status_label = QLabel()
-        self._status_label.setStyleSheet("color: #888; font-size: 11px;")
+        look.text(self._status_label, "muted", 11)
         btn_bar.addWidget(self._status_label)
         btn_bar.addStretch()
 
@@ -459,10 +461,14 @@ class SettingsTab(QWidget):
         self._screen_span_chk = QCheckBox("Span single wallpaper across all monitors")
         layout.addWidget(self._screen_span_chk)
         span_note = QLabel("Uses the primary monitor's wallpaper stretched across all displays")
-        span_note.setStyleSheet("font-size: 11px; color: #888; padding-left: 20px;")
+        look.text(span_note, "muted", 11)
+        span_note.setIndent(20)
         layout.addWidget(span_note)
 
         self._monitor_table = QTableWidget(0, 4)
+        self._monitor_table.setAccessibleName("Monitors")
+        # Tab leaves the table instead of going round in it; the arrow keys move inside.
+        self._monitor_table.setTabKeyNavigation(False)
         self._monitor_table.setHorizontalHeaderLabels(["Output", "Current Wallpaper", "Enabled", "Playlist"])
         self._monitor_table.horizontalHeader().setStretchLastSection(False)
         self._monitor_table.horizontalHeader().setMinimumSectionSize(70)
@@ -473,11 +479,11 @@ class SettingsTab(QWidget):
         self._monitor_table.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
         self._monitor_table.setSelectionMode(QTableWidget.SelectionMode.NoSelection)
         self._monitor_table.setAlternatingRowColors(True)
-        self._monitor_table.setFixedHeight(130)
+        self._monitor_table.setFixedHeight(look.grown(130))
         layout.addWidget(self._monitor_table)
 
         detect_btn = QPushButton("Re-detect Monitors")
-        detect_btn.setFixedWidth(160)
+        detect_btn.setFixedWidth(look.grown(160))
         detect_btn.clicked.connect(self._detect_monitors)
         layout.addWidget(detect_btn, alignment=Qt.AlignmentFlag.AlignLeft)
 
@@ -489,12 +495,13 @@ class SettingsTab(QWidget):
         layout.addWidget(_note("A profile remembers which wallpaper every monitor shows."))
 
         save_profile_btn = QPushButton("Save current as profile…")
-        save_profile_btn.setFixedHeight(28)
+        save_profile_btn.setMinimumHeight(28)
         save_profile_btn.clicked.connect(self._on_save_profile)
         layout.addWidget(save_profile_btn, alignment=Qt.AlignmentFlag.AlignLeft)
 
         self._profile_list = QListWidget()
-        self._profile_list.setFixedHeight(160)
+        self._profile_list.setAccessibleName("Profiles")
+        self._profile_list.setFixedHeight(look.grown(160))
         self._profile_list.setAlternatingRowColors(True)
         self._profile_list.currentItemChanged.connect(self._on_profile_selection_changed)
         self._profile_list.itemDoubleClicked.connect(lambda _item: self._on_load_profile())
@@ -505,25 +512,25 @@ class SettingsTab(QWidget):
             "Click 'Save current as profile…' to create one."
         )
         self._profile_empty_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        self._profile_empty_label.setStyleSheet("color: #666; font-size: 11px;")
+        look.text(self._profile_empty_label, "muted", 11)
         self._profile_empty_label.hide()
         layout.addWidget(self._profile_empty_label)
 
         profile_btn_row = QHBoxLayout()
         self._profile_load_btn = QPushButton("Load")
-        self._profile_load_btn.setFixedHeight(26)
+        self._profile_load_btn.setMinimumHeight(26)
         self._profile_load_btn.setEnabled(False)
         self._profile_load_btn.clicked.connect(self._on_load_profile)
         profile_btn_row.addWidget(self._profile_load_btn)
 
         self._profile_rename_btn = QPushButton("Rename")
-        self._profile_rename_btn.setFixedHeight(26)
+        self._profile_rename_btn.setMinimumHeight(26)
         self._profile_rename_btn.setEnabled(False)
         self._profile_rename_btn.clicked.connect(self._on_rename_profile)
         profile_btn_row.addWidget(self._profile_rename_btn)
 
         self._profile_delete_btn = QPushButton("Delete")
-        self._profile_delete_btn.setFixedHeight(26)
+        self._profile_delete_btn.setMinimumHeight(26)
         self._profile_delete_btn.setEnabled(False)
         self._profile_delete_btn.clicked.connect(self._on_delete_profile)
         profile_btn_row.addWidget(self._profile_delete_btn)
@@ -596,6 +603,7 @@ class SettingsTab(QWidget):
             chk = QCheckBox()
             chk.setChecked(enabled)
             chk.setProperty("monitorName", name)
+            chk.setAccessibleName(f"{name} enabled")
             chk_widget = QWidget()
             chk_layout = QHBoxLayout(chk_widget)
             chk_layout.addWidget(chk)
@@ -614,6 +622,7 @@ class SettingsTab(QWidget):
                     combo.setCurrentIndex(idx)
                     break
             combo.setProperty("monitorName", name)
+            combo.setAccessibleName(f"Playlist on {name}")
             combo.currentIndexChanged.connect(
                 lambda _idx, m=name, cb=combo: self._on_monitor_playlist_changed(m, cb)
             )
@@ -677,10 +686,10 @@ class SettingsTab(QWidget):
             vbox.setContentsMargins(6, 4, 6, 4)
             vbox.setSpacing(2)
             name_lbl = QLabel(p["name"])
-            name_lbl.setStyleSheet("font-size: 12px; font-weight: bold;")
+            look.text(name_lbl, "plain", 12, bold=True)
             vbox.addWidget(name_lbl)
             sum_lbl = QLabel(summary)
-            sum_lbl.setStyleSheet("font-size: 11px; color: #888;")
+            look.text(sum_lbl, "muted", 11)
             vbox.addWidget(sum_lbl)
             widget.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, True)
             self._profile_list.setItemWidget(item, widget)
@@ -809,11 +818,12 @@ class SettingsTab(QWidget):
         form.addRow("", self._mute_chk)
 
         self._volume_slider = QSlider(Qt.Orientation.Horizontal)
+        self._volume_slider.setAccessibleName("Volume")
         self._volume_slider.setRange(0, 100)
         self._volume_slider.setValue(80)
-        self._volume_slider.setFixedWidth(160)
+        self._volume_slider.setFixedWidth(look.grown(160))
         self._volume_label = QLabel("80")
-        self._volume_label.setFixedWidth(28)
+        self._volume_label.setFixedWidth(look.grown(28))
         self._volume_slider.valueChanged.connect(
             lambda v: self._volume_label.setText(str(v))
         )
@@ -837,7 +847,7 @@ class SettingsTab(QWidget):
         self._fps_spin.setRange(0, 240)
         self._fps_spin.setValue(30)
         self._fps_spin.setSuffix(" fps")
-        self._fps_spin.setFixedWidth(100)
+        self._fps_spin.setFixedWidth(look.grown(100))
         self._fps_spin.setProperty(ALSO, "frame rate frames per second")
         form.addRow("FPS limit:", _row(self._fps_spin, QLabel("(0 = unlimited)")))
         form.addRow("", _note("More pictures per second look smoother, and need more power."))
@@ -847,7 +857,7 @@ class SettingsTab(QWidget):
         box, form = _form("Battery and Display")
         self._battery_chk = QCheckBox("Pause when on battery")
         self._battery_status_label = QLabel()
-        self._battery_status_label.setStyleSheet("font-size: 11px; color: #888;")
+        look.text(self._battery_status_label, "muted", 11)
         form.addRow("Battery:", _row(self._battery_chk, self._battery_status_label))
 
         self._on_display_sleep_combo = QComboBox()
@@ -889,7 +899,7 @@ class SettingsTab(QWidget):
         fs_opts.addWidget(except_label)
         self._fs_ignore_edit = QPlainTextEdit()
         self._fs_ignore_edit.setPlaceholderText("e.g.\n570\nmpv")
-        self._fs_ignore_edit.setFixedHeight(58)
+        self._fs_ignore_edit.setFixedHeight(look.grown(58))
         self._fs_ignore_edit.setTabChangesFocus(True)
         except_label.setBuddy(self._fs_ignore_edit)
         fs_opts.addWidget(self._fs_ignore_edit)
@@ -946,7 +956,7 @@ class SettingsTab(QWidget):
         self._fade_duration_spin.setRange(50, 2000)
         self._fade_duration_spin.setValue(400)
         self._fade_duration_spin.setSuffix(" ms")
-        self._fade_duration_spin.setFixedWidth(100)
+        self._fade_duration_spin.setFixedWidth(look.grown(100))
         form.addRow("Fade duration:", _row(self._fade_duration_spin))
 
         self._transition_mode_combo = QComboBox()
@@ -981,7 +991,7 @@ class SettingsTab(QWidget):
         layout = QVBoxLayout(box)
         note = QLabel("The program that draws the wallpapers. Usually Mural finds it on its own.")
         note.setWordWrap(True)
-        note.setStyleSheet("font-size: 11px; color: #888;")
+        look.text(note, "muted", 11)
         layout.addWidget(note)
         row = QHBoxLayout()
         self._engine_path_edit = QLineEdit()
@@ -998,13 +1008,13 @@ class SettingsTab(QWidget):
         layout.addLayout(row)
         self._engine_path_note = QLabel()
         self._engine_path_note.setWordWrap(True)
-        self._engine_path_note.setStyleSheet("font-size: 11px; color: #FFB74D;")
+        look.text(self._engine_path_note, "warning", 11)
         self._engine_path_note.hide()
         layout.addWidget(self._engine_path_note)
         self._engine_in_use = QLabel("In use: unknown")
         self._engine_in_use.setWordWrap(True)
         self._engine_in_use.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
-        self._engine_in_use.setStyleSheet("font-size: 11px; color: #888;")
+        look.text(self._engine_in_use, "muted", 11)
         layout.addWidget(self._engine_in_use)
         return box
 
@@ -1128,7 +1138,7 @@ class SettingsTab(QWidget):
         self._vram_threshold_spin = QSpinBox()
         self._vram_threshold_spin.setRange(64, 4096)
         self._vram_threshold_spin.setSuffix(" MiB")
-        self._vram_threshold_spin.setFixedWidth(110)
+        self._vram_threshold_spin.setFixedWidth(look.grown(110))
         self._pause_on_vram_chk.toggled.connect(self._vram_threshold_spin.setEnabled)
         form.addRow("When less is free than:", _row(self._vram_threshold_spin))
         self._gpu_info_label = _note("")
@@ -1198,7 +1208,7 @@ class SettingsTab(QWidget):
         self._playlist_spin.setRange(0, 1440)
         self._playlist_spin.setValue(0)
         self._playlist_spin.setSuffix(" min")
-        self._playlist_spin.setFixedWidth(90)
+        self._playlist_spin.setFixedWidth(look.grown(90))
         interval_row.addWidget(self._playlist_spin)
         interval_row.addWidget(QLabel("(0 = off)"))
         interval_row.addStretch()
@@ -1209,11 +1219,11 @@ class SettingsTab(QWidget):
             "For playlists without a time of their own. Choose their wallpapers and monitors on the Playlist page."
         )
         note.setWordWrap(True)
-        note.setStyleSheet("color: #888; font-size: 11px;")
+        look.text(note, "muted", 11)
         form.addRow("", note)
 
         self._playlist_status_label = QLabel()
-        self._playlist_status_label.setStyleSheet("font-size: 11px; color: #888;")
+        look.text(self._playlist_status_label, "muted", 11)
         form.addRow("Status:", self._playlist_status_label)
         self._refresh_playlist_status()
 
@@ -1237,15 +1247,15 @@ class SettingsTab(QWidget):
             self._playlist_status_label.setText(
                 f"Auto-rotating · {len(active)} playlist(s) active · global interval: {global_interval} min"
             )
-            self._playlist_status_label.setStyleSheet("font-size: 11px; color: #00C853;")
+            look.text(self._playlist_status_label, "good", 11)
         elif global_interval > 0:
             self._playlist_status_label.setText(
                 f"Timer active (every {global_interval} min) · no playlists assigned to monitors"
             )
-            self._playlist_status_label.setStyleSheet("font-size: 11px; color: #FFA000;")
+            look.text(self._playlist_status_label, "warning", 11)
         else:
             self._playlist_status_label.setText("Auto-rotate disabled")
-            self._playlist_status_label.setStyleSheet("font-size: 11px; color: #888;")
+            look.text(self._playlist_status_label, "muted", 11)
 
     # ------------------------------------------------------------------
     # Time-of-day schedule section
@@ -1274,42 +1284,44 @@ class SettingsTab(QWidget):
             h.setSpacing(6)
 
             lbl = QLabel(slot_label)
-            lbl.setFixedWidth(68)
+            lbl.setFixedWidth(look.grown(68))
             h.addWidget(lbl)
 
             te = QTimeEdit()
+            te.setAccessibleName(f"Start of {lbl.text()}")
             te.setDisplayFormat("HH:mm")
-            te.setFixedWidth(68)
+            te.setFixedWidth(look.grown(68))
             dh, dm = map(int, default_time.split(":"))
             te.setTime(QTime(dh, dm))
             row["time_edit"] = te
             h.addWidget(te)
 
             thumb = QLabel()
-            thumb.setFixedSize(60, 40)
-            thumb.setStyleSheet(
-                "background: #1a1a2e; border: 1px solid #333; border-radius: 2px;"
-            )
+            thumb.setFixedSize(look.grown(60), look.grown(40))
+            thumb.setFrameShape(QFrame.Shape.StyledPanel)
             thumb.setAlignment(Qt.AlignmentFlag.AlignCenter)
             row["thumb_label"] = thumb
             h.addWidget(thumb)
 
             path_lbl = QLabel("(not set)")
-            path_lbl.setStyleSheet("color: #888; font-size: 11px;")
+            look.text(path_lbl, "muted", 11)
             path_lbl.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Preferred)
             row["path_label"] = path_lbl
             h.addWidget(path_lbl, 1)
 
             pick_btn = QPushButton("Pick…")
-            pick_btn.setFixedHeight(26)
-            pick_btn.setFixedWidth(48)
+            pick_btn.setAccessibleName(f"Pick a wallpaper for {lbl.text()}")
+            pick_btn.setMinimumHeight(26)
+            pick_btn.setFixedWidth(look.grown(48))
             pick_btn.clicked.connect(
                 lambda _c=False, r=row: self._pick_schedule_wallpaper(r)
             )
             h.addWidget(pick_btn)
 
             clear_btn = QPushButton("×")
-            clear_btn.setFixedSize(26, 26)
+            clear_btn.setToolTip("Use none")
+            clear_btn.setAccessibleName(f"No wallpaper for {lbl.text()}")
+            clear_btn.setFixedSize(look.grown(26), look.grown(26))
             clear_btn.clicked.connect(
                 lambda _c=False, r=row: self._set_schedule_path(r, "")
             )
@@ -1321,7 +1333,7 @@ class SettingsTab(QWidget):
         outer.addWidget(self._sched_slots_widget)
 
         self._sched_status_label = QLabel()
-        self._sched_status_label.setStyleSheet("font-size: 11px; color: #888;")
+        look.text(self._sched_status_label, "muted", 11)
         outer.addWidget(self._sched_status_label)
 
         return box
@@ -1340,24 +1352,20 @@ class SettingsTab(QWidget):
         row["path"] = path
         if path:
             row["path_label"].setText(title_of(path))
-            row["path_label"].setStyleSheet("font-size: 11px; color: #e0e0e0;")
+            look.text(row["path_label"], "plain", 11)
             preview = _schedule_preview_image(path)
             if preview:
                 px = QPixmap(preview)
                 if not px.isNull():
                     row["thumb_label"].setPixmap(
-                        px.scaled(
-                            60, 40,
-                            Qt.AspectRatioMode.KeepAspectRatioByExpanding,
-                            Qt.TransformationMode.SmoothTransformation,
-                        )
+                        look.fitted(px, look.grown(60), look.grown(40), Qt.AspectRatioMode.KeepAspectRatioByExpanding)
                     )
                     return
             row["thumb_label"].clear()
             row["thumb_label"].setText("?")
         else:
             row["path_label"].setText("(not set)")
-            row["path_label"].setStyleSheet("color: #888; font-size: 11px;")
+            look.text(row["path_label"], "muted", 11)
             row["thumb_label"].clear()
 
     def _refresh_schedule_status(self) -> None:
@@ -1371,13 +1379,13 @@ class SettingsTab(QWidget):
             return
         if active and active != "none":
             self._sched_status_label.setText(f"Active slot: {active.capitalize()}")
-            self._sched_status_label.setStyleSheet("font-size: 11px; color: #00C853;")
+            look.text(self._sched_status_label, "good", 11)
         elif self._sched_enabled_chk.isChecked():
             self._sched_status_label.setText("Scheduling enabled — no slot active yet")
-            self._sched_status_label.setStyleSheet("font-size: 11px; color: #888;")
+            look.text(self._sched_status_label, "muted", 11)
         else:
             self._sched_status_label.setText("Time scheduling disabled")
-            self._sched_status_label.setStyleSheet("font-size: 11px; color: #888;")
+            look.text(self._sched_status_label, "muted", 11)
 
     # ------------------------------------------------------------------
     # KDE Activities section
@@ -1402,7 +1410,7 @@ class SettingsTab(QWidget):
         self._activity_rows: list[dict] = []
 
         refresh_btn = QPushButton("Refresh activities")
-        refresh_btn.setFixedHeight(26)
+        refresh_btn.setMinimumHeight(26)
         refresh_btn.clicked.connect(self._refresh_activities)
         outer.addWidget(refresh_btn, alignment=Qt.AlignmentFlag.AlignLeft)
 
@@ -1410,7 +1418,7 @@ class SettingsTab(QWidget):
             "KDE Activities integration — requires KDE Plasma desktop"
         )
         self._activities_status_label.setWordWrap(True)
-        self._activities_status_label.setStyleSheet("font-size: 11px; color: #888;")
+        look.text(self._activities_status_label, "muted", 11)
         outer.addWidget(self._activities_status_label)
 
         return box
@@ -1462,26 +1470,29 @@ class SettingsTab(QWidget):
             h.setSpacing(6)
 
             lbl = QLabel(act_name)
-            lbl.setFixedWidth(120)
-            lbl.setStyleSheet("font-size: 11px;")
+            lbl.setFixedWidth(look.grown(120))
+            look.text(lbl, "plain", 11)
             h.addWidget(lbl)
 
             path_lbl = QLabel(Path(path).name if path else "(not set)")
-            path_lbl.setStyleSheet("font-size: 11px; color: #888;" if not path else "font-size: 11px;")
+            look.text(path_lbl, "plain" if path else "muted", 11)
             path_lbl.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Preferred)
             row["path_label"] = path_lbl
             h.addWidget(path_lbl, 1)
 
             pick_btn = QPushButton("Pick…")
-            pick_btn.setFixedHeight(24)
-            pick_btn.setFixedWidth(48)
+            pick_btn.setAccessibleName(f"Pick a wallpaper for {lbl.text()}")
+            pick_btn.setMinimumHeight(24)
+            pick_btn.setFixedWidth(look.grown(48))
             pick_btn.clicked.connect(
                 lambda _c=False, r=row: self._pick_activity_wallpaper(r)
             )
             h.addWidget(pick_btn)
 
             clear_btn = QPushButton("×")
-            clear_btn.setFixedSize(24, 24)
+            clear_btn.setToolTip("Use none")
+            clear_btn.setAccessibleName(f"No wallpaper for {lbl.text()}")
+            clear_btn.setFixedSize(look.grown(24), look.grown(24))
             clear_btn.clicked.connect(
                 lambda _c=False, r=row: self._set_activity_path(r, "")
             )
@@ -1497,10 +1508,10 @@ class SettingsTab(QWidget):
             self._activities_status_label.setText(
                 f"{len(activities)} activit{'y' if len(activities)==1 else 'ies'} found"
             )
-            self._activities_status_label.setStyleSheet("font-size: 11px; color: #00C853;")
+            look.text(self._activities_status_label, "good", 11)
         else:
             self._activities_status_label.setText("No KDE activities found — is KDE Plasma running?")
-            self._activities_status_label.setStyleSheet("font-size: 11px; color: #888;")
+            look.text(self._activities_status_label, "muted", 11)
 
     def _pick_activity_wallpaper(self, row: dict) -> None:
         dlg = WallpaperChooser(self)
@@ -1514,10 +1525,10 @@ class SettingsTab(QWidget):
         lbl: QLabel = row["path_label"]
         if path:
             lbl.setText(title_of(path))
-            lbl.setStyleSheet("font-size: 11px;")
+            look.text(lbl, "plain", 11)
         else:
             lbl.setText("(not set)")
-            lbl.setStyleSheet("font-size: 11px; color: #888;")
+            look.text(lbl, "muted", 11)
 
     # ------------------------------------------------------------------
     # Linux Integration section
@@ -1620,7 +1631,7 @@ class SettingsTab(QWidget):
         form.addRow("Colour:", self._openrgb_color_source_combo)
 
         test_rgb_btn = QPushButton("Test Lights")
-        test_rgb_btn.setFixedHeight(26)
+        test_rgb_btn.setMinimumHeight(26)
         test_rgb_btn.clicked.connect(self._on_test_rgb)
         form.addRow("", test_rgb_btn)
 
@@ -1631,23 +1642,23 @@ class SettingsTab(QWidget):
     def _build_waybar_section(self) -> QGroupBox:
         box, form = _form("Waybar")
         self._waybar_status_label = QLabel()
-        self._waybar_status_label.setStyleSheet("font-size: 11px;")
+        look.text(self._waybar_status_label, "plain", 11)
         form.addRow("Status:", self._waybar_status_label)
         self._refresh_waybar_status()
 
         wb_btn_row = QHBoxLayout()
         wb_config_btn = QPushButton("Copy Waybar config snippet")
-        wb_config_btn.setFixedHeight(26)
+        wb_config_btn.setMinimumHeight(26)
         wb_config_btn.clicked.connect(self._on_copy_waybar_config)
         wb_btn_row.addWidget(wb_config_btn)
 
         wb_css_btn = QPushButton("Copy CSS snippet")
-        wb_css_btn.setFixedHeight(26)
+        wb_css_btn.setMinimumHeight(26)
         wb_css_btn.clicked.connect(self._on_copy_waybar_css)
         wb_btn_row.addWidget(wb_css_btn)
 
         wb_install_btn = QPushButton("Install module")
-        wb_install_btn.setFixedHeight(26)
+        wb_install_btn.setMinimumHeight(26)
         wb_install_btn.clicked.connect(self._on_install_waybar_module)
         wb_btn_row.addWidget(wb_install_btn)
 
@@ -1700,22 +1711,22 @@ class SettingsTab(QWidget):
             self._waybar_status_label.setText(
                 f"Installed at {self._WAYBAR_MODULE_PATH}"
             )
-            self._waybar_status_label.setStyleSheet("font-size: 11px; color: #00C853;")
+            look.text(self._waybar_status_label, "good", 11)
         else:
             self._waybar_status_label.setText(
                 "Not installed"
             )
-            self._waybar_status_label.setStyleSheet("font-size: 11px; color: #888;")
+            look.text(self._waybar_status_label, "muted", 11)
 
     def _on_copy_waybar_config(self) -> None:
         QApplication.clipboard().setText(self._WAYBAR_CONFIG_SNIPPET)
         self._waybar_status_label.setText("Waybar config snippet copied to clipboard")
-        self._waybar_status_label.setStyleSheet("font-size: 11px; color: #00C853;")
+        look.text(self._waybar_status_label, "good", 11)
 
     def _on_copy_waybar_css(self) -> None:
         QApplication.clipboard().setText(self._WAYBAR_CSS_SNIPPET)
         self._waybar_status_label.setText("CSS snippet copied to clipboard")
-        self._waybar_status_label.setStyleSheet("font-size: 11px; color: #00C853;")
+        look.text(self._waybar_status_label, "good", 11)
 
     def _on_install_waybar_module(self) -> None:
         import shutil as _shutil
@@ -1733,7 +1744,7 @@ class SettingsTab(QWidget):
             self._refresh_waybar_status()
         except Exception as exc:
             self._waybar_status_label.setText(f"Install failed: {exc}")
-            self._waybar_status_label.setStyleSheet("font-size: 11px; color: #FF5252;")
+            look.text(self._waybar_status_label, "bad", 11)
 
     # ------------------------------------------------------------------
     # Screensaver section
@@ -1820,7 +1831,7 @@ class SettingsTab(QWidget):
         self._screensaver_timeout_spin = QSpinBox()
         self._screensaver_timeout_spin.setRange(1, 120)
         self._screensaver_timeout_spin.setSuffix(" min")
-        self._screensaver_timeout_spin.setFixedWidth(100)
+        self._screensaver_timeout_spin.setFixedWidth(look.grown(100))
         form.addRow("Start after:", _row(self._screensaver_timeout_spin))
         install_btn = QPushButton("Install Screensaver")
         install_btn.clicked.connect(self._on_install_screensaver)
@@ -1848,10 +1859,10 @@ class SettingsTab(QWidget):
                 f"Installed: {desktop_file}\n"
                 "Configure in System Settings → Display → Screensaver"
             )
-            self._screensaver_status_label.setStyleSheet("font-size: 11px; color: #00C853;")
+            look.text(self._screensaver_status_label, "good", 11)
         except Exception as exc:
             self._screensaver_status_label.setText(f"Install failed: {exc}")
-            self._screensaver_status_label.setStyleSheet("font-size: 11px; color: #FF5252;")
+            look.text(self._screensaver_status_label, "bad", 11)
 
     # ------------------------------------------------------------------
     # App Rules section
@@ -1868,17 +1879,17 @@ class SettingsTab(QWidget):
         self._app_list_edit.setPlaceholderText(
             "one program name per line, e.g.\nsteam\nobs\nblender"
         )
-        self._app_list_edit.setFixedHeight(72)
+        self._app_list_edit.setFixedHeight(look.grown(72))
         self._app_list_edit.setTabChangesFocus(True)
         form.addRow("Pause while these\napps are running:", self._app_list_edit)
 
         note = QLabel("Large and small letters don't matter. Checked every 10 seconds.")
         note.setWordWrap(True)
-        note.setStyleSheet("color: #888; font-size: 11px;")
+        look.text(note, "muted", 11)
         form.addRow("", note)
 
         self._app_rule_status_label = QLabel()
-        self._app_rule_status_label.setStyleSheet("font-size: 11px; color: #888;")
+        look.text(self._app_rule_status_label, "muted", 11)
         form.addRow("Status:", self._app_rule_status_label)
 
         return box
@@ -1894,13 +1905,13 @@ class SettingsTab(QWidget):
             return
         if status == "battery":
             self._battery_status_label.setText("On battery")
-            self._battery_status_label.setStyleSheet("font-size: 11px; color: #FFA000;")
+            look.text(self._battery_status_label, "warning", 11)
         elif status == "ac":
             self._battery_status_label.setText("On AC power")
-            self._battery_status_label.setStyleSheet("font-size: 11px; color: #00C853;")
+            look.text(self._battery_status_label, "good", 11)
         else:
             self._battery_status_label.setText("Unknown power source")
-            self._battery_status_label.setStyleSheet("font-size: 11px; color: #888;")
+            look.text(self._battery_status_label, "muted", 11)
 
     def _refresh_app_rule_status(self) -> None:
         if not self._core:
@@ -1914,10 +1925,10 @@ class SettingsTab(QWidget):
         if status.startswith("paused:"):
             app_name = status.split(":", 1)[1]
             self._app_rule_status_label.setText(f"Paused — {app_name} is running")
-            self._app_rule_status_label.setStyleSheet("font-size: 11px; color: #FFA000;")
+            look.text(self._app_rule_status_label, "warning", 11)
         else:
             self._app_rule_status_label.setText("Running")
-            self._app_rule_status_label.setStyleSheet("font-size: 11px; color: #00C853;")
+            look.text(self._app_rule_status_label, "good", 11)
 
     # ------------------------------------------------------------------
     # Library section
@@ -1930,14 +1941,14 @@ class SettingsTab(QWidget):
 
         btn_row = QHBoxLayout()
         gen_btn = QPushButton("Generate missing thumbnails")
-        gen_btn.setFixedHeight(28)
+        gen_btn.setMinimumHeight(28)
         gen_btn.clicked.connect(self._on_generate_thumbnails)
         btn_row.addWidget(gen_btn)
         btn_row.addStretch()
         layout.addLayout(btn_row)
 
         self._thumb_gen_label = QLabel()
-        self._thumb_gen_label.setStyleSheet("font-size: 11px; color: #888;")
+        look.text(self._thumb_gen_label, "muted", 11)
         self._thumb_gen_label.hide()
         layout.addWidget(self._thumb_gen_label)
 
@@ -2012,7 +2023,7 @@ class SettingsTab(QWidget):
         form.addRow("Debug type:", self._render_debug_type_combo)
 
         note = QLabel("Ctrl+Shift+D shows or hides this. Restart the wallpapers after saving.")
-        note.setStyleSheet("font-size: 11px; color: #888;")
+        look.text(note, "muted", 11)
         form.addRow("", note)
 
         return box
@@ -2039,17 +2050,17 @@ class SettingsTab(QWidget):
 
         service_row = QHBoxLayout()
         self._service_status_label = QLabel()
-        self._service_status_label.setStyleSheet("font-size: 11px;")
+        look.text(self._service_status_label, "plain", 11)
         service_row.addWidget(self._service_status_label)
         service_row.addStretch()
 
         restart_btn = QPushButton("Restart Mural's Helper")
-        restart_btn.setFixedHeight(28)
+        restart_btn.setMinimumHeight(28)
         restart_btn.clicked.connect(self._restart_service)
         service_row.addWidget(restart_btn)
 
         stop_btn = QPushButton("Stop Mural's Helper")
-        stop_btn.setFixedHeight(28)
+        stop_btn.setMinimumHeight(28)
         stop_btn.clicked.connect(self._stop_service)
         service_row.addWidget(stop_btn)
 
@@ -2081,7 +2092,7 @@ class SettingsTab(QWidget):
                 "On other desktops, use your compositor's key-binding tools with the commands below."
             )
             non_kde_note.setWordWrap(True)
-            non_kde_note.setStyleSheet("color: #888; font-size: 11px;")
+            look.text(non_kde_note, "muted", 11)
             layout.addWidget(non_kde_note)
 
         commands = (
@@ -2093,13 +2104,15 @@ class SettingsTab(QWidget):
             ("Random wallpaper", "mural-cli random"),
         )
         table = QTableWidget(len(commands), 2)
+        table.setAccessibleName("Commands")
+        table.setTabKeyNavigation(False)
         table.setHorizontalHeaderLabels(["Action", "CLI command"])
         table.horizontalHeader().setSectionResizeMode(0, QHeaderView.ResizeMode.Stretch)
         table.horizontalHeader().setSectionResizeMode(1, QHeaderView.ResizeMode.Stretch)
         table.verticalHeader().setVisible(False)
         table.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
         table.setSelectionMode(QTableWidget.SelectionMode.NoSelection)
-        table.setFixedHeight(210)
+        table.setFixedHeight(look.grown(210))
         for row, (action, cmd) in enumerate(commands):
             table.setItem(row, 0, QTableWidgetItem(action))
             table.setItem(row, 1, QTableWidgetItem(cmd))
@@ -2107,14 +2120,14 @@ class SettingsTab(QWidget):
 
         btn_row = QHBoxLayout()
         install_btn = QPushButton("Install KDE Shortcuts")
-        install_btn.setFixedHeight(26)
+        install_btn.setMinimumHeight(26)
         install_btn.clicked.connect(self._on_install_hotkeys)
         btn_row.addWidget(install_btn)
         btn_row.addStretch()
         layout.addLayout(btn_row)
 
         self._hotkeys_status_label = QLabel()
-        self._hotkeys_status_label.setStyleSheet("font-size: 11px; color: #888;")
+        look.text(self._hotkeys_status_label, "muted", 11)
         layout.addWidget(self._hotkeys_status_label)
 
         instructions = QLabel(
@@ -2122,7 +2135,7 @@ class SettingsTab(QWidget):
             "\"Mural Wallpaper Controls\" to assign keys."
         )
         instructions.setWordWrap(True)
-        instructions.setStyleSheet("color: #888; font-size: 11px;")
+        look.text(instructions, "muted", 11)
         layout.addWidget(instructions)
 
         return box
@@ -2150,10 +2163,10 @@ class SettingsTab(QWidget):
                 "Installed. Open System Settings → Keyboard → Shortcuts to assign keys. "
                 "If Mural isn't in the list yet, log out and in once."
             )
-            self._hotkeys_status_label.setStyleSheet("font-size: 11px; color: #4CAF50;")
+            look.text(self._hotkeys_status_label, "good", 11)
         except Exception as exc:
             self._hotkeys_status_label.setText(f"Install failed: {exc}")
-            self._hotkeys_status_label.setStyleSheet("font-size: 11px; color: #FF5252;")
+            look.text(self._hotkeys_status_label, "bad", 11)
 
     def _refresh_gpu_info(self) -> None:
         try:
@@ -2167,7 +2180,7 @@ class SettingsTab(QWidget):
             else:
                 self._gpu_info_label.setText(
                     "Mural can't see how much graphics memory is free on this PC, so this has no effect. "
-                    "It needs nvidia-smi or rocm-smi."
+                    "It can with AMD cards, and with NVIDIA cards if nvidia-smi is installed."
                 )
         except Exception:
             self._gpu_info_label.setText("GPU: query failed")
@@ -2186,8 +2199,7 @@ class SettingsTab(QWidget):
             "Wallpapers are running" if running else "Wallpapers are stopped" if self._core
             else "Mural's helper isn't running"
         )
-        colour = "#00C853" if running else "#FF5252"
-        self._service_status_label.setStyleSheet(f"font-size: 11px; color: {colour};")
+        look.text(self._service_status_label, "good" if running else "bad", 11)
 
     def _restart_service(self) -> None:
         ok = _systemctl_user("restart", _SYSTEMD_UNIT)

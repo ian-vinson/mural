@@ -26,6 +26,8 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from mural.gui import look
+
 # Other words people may look for, as a property of a control or group.
 ALSO = "alsoFoundAs"
 
@@ -53,6 +55,16 @@ def _field(form: QFormLayout, row: int) -> QWidget | None:
         layout = item.layout()
         return next((w for w in (layout.itemAt(i).widget() for i in range(layout.count())) if w), None)
     return item.widget()
+
+
+def _name_fields(form: QFormLayout) -> None:
+    """Tell screen readers the name that is written beside a control."""
+    for row in range(form.rowCount()):
+        # Not with the label's buddy(): asking PySide for it can make the control unusable.
+        item = form.itemAt(row, QFormLayout.ItemRole.LabelRole)
+        label, field = item and item.widget(), _focusable(_field(form, row))
+        if isinstance(label, QLabel) and label.text() and field is not None and not field.accessibleName():
+            field.setAccessibleName(label.text().replace("&", "").rstrip(":"))
 
 
 class SettingsPages(QWidget):
@@ -89,13 +101,16 @@ class SettingsPages(QWidget):
         self._lists.addWidget(self.list)
         self._lists.addWidget(self.results)
         for widget in (self.search, self._lists):
-            widget.setFixedWidth(210)
+            widget.setFixedWidth(look.grown(210))
             side.addWidget(widget)
 
         self._pages = QStackedWidget()
         row.addWidget(self._pages, 1)
 
     def add(self, name: str, groups: Iterable[QWidget]) -> None:
+        groups = list(groups)
+        for form in (form for group in groups for form in group.findChildren(QFormLayout)):
+            _name_fields(form)
         content = QWidget()
         column = QVBoxLayout(content)
         column.setContentsMargins(12, 0, 16, 12)
@@ -106,6 +121,7 @@ class SettingsPages(QWidget):
         scroll = QScrollArea()
         scroll.setWidgetResizable(True)
         scroll.setFrameShape(scroll.Shape.NoFrame)
+        scroll.setFocusPolicy(Qt.FocusPolicy.NoFocus)  # its controls have it
         scroll.setWidget(content)
         self.names.append(name)
         self._contents.append(content)

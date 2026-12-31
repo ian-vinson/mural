@@ -17,7 +17,7 @@ def _get_proxy():
         bus = SessionMessageBus()
         return bus.get_proxy("com.mural.Core", "/com/mural/Core")
     except Exception as exc:
-        print(f"Cannot connect to Mural Core Service: {exc}", file=sys.stderr)
+        print(f"Mural's helper (mural-core.service) doesn't answer: {exc}", file=sys.stderr)
         print("Start it with: systemctl --user start mural-core.service", file=sys.stderr)
         sys.exit(1)
 
@@ -357,7 +357,7 @@ def build_parser() -> argparse.ArgumentParser:
     sub.add_parser("random", help="Switch to a random wallpaper from the library")
 
     # status
-    sub.add_parser("status", help="Show Core Service status")
+    sub.add_parser("status", help="Show what Mural's helper is doing")
 
     # monitors
     sub.add_parser("monitors", help="List monitors and their current wallpapers")

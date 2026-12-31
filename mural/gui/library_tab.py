@@ -35,7 +35,7 @@ from collections.abc import Iterable
 from pathlib import Path
 from typing import ClassVar
 
-from PySide6.QtCore import Qt, QTimer, Signal
+from PySide6.QtCore import QEvent, Qt, QTimer, Signal
 from PySide6.QtGui import QPixmap
 from PySide6.QtWidgets import (
     QCheckBox,
@@ -60,8 +60,9 @@ from shiboken6 import isValid
 
 from mural.backend import steam
 from mural.core.library import RATINGS, UNRATED, LibraryState, extra_folders, rating_name
+from mural.gui import look
 from mural.gui.notices import EmptyLibrary
-from mural.gui.wallpaper_card import WallpaperCard, WallpaperInfo
+from mural.gui.wallpaper_card import CardKeys, WallpaperCard, WallpaperInfo, card_height
 from mural.gui.workers import Worker
 from mural.utils import workshop
 from mural.utils.properties import resolve
@@ -80,7 +81,15 @@ _THUMBNAIL_NAMES = ("preview.jpg", "preview.png", "preview.gif", "thumbnail.jpg"
 # Card grid spacing
 _CARD_SPACING = 12
 _CARD_W = 200
-_CARD_H = 150
+
+_CHIP = """
+QPushButton { background: palette(button); color: palette(button-text); border: 1px solid palette(mid);
+    border-radius: 10px; padding: 0 8px; }
+QPushButton:hover, QPushButton:focus { border-color: palette(highlight); }
+QPushButton:focus { border-width: 2px; }
+QPushButton:checked { background: palette(highlight); color: palette(highlighted-text); }
+QPushButton:checked:focus { border-color: palette(window-text); }
+"""
 
 
 # ---------------------------------------------------------------------------
@@ -400,6 +409,7 @@ class _CardGrid(QWidget):
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
         self._cards: list[WallpaperCard] = []
+        self._keys = CardKeys(self)
         self._layout = QVBoxLayout(self)
         self._layout.setContentsMargins(0, 0, 0, 0)
         self._layout.setSpacing(_CARD_SPACING)
@@ -416,10 +426,12 @@ class _CardGrid(QWidget):
         card.setParent(self)
         card.hide()  # hidden until _relayout() places it
         self._cards.append(card)
+        self._keys.add(card)
         self._relayout_timer.start()
 
     def clear_cards(self) -> None:
         """Remove all cards from the grid."""
+        self._keys.clear()
         for card in self._cards:
             card.setParent(None)  # type: ignore[arg-type]
             card.deleteLater()
@@ -438,6 +450,11 @@ class _CardGrid(QWidget):
         super().resizeEvent(event)
         self._relayout_timer.stop()
         self._relayout_timer.start()
+
+    def changeEvent(self, event) -> None:  # type: ignore[override]  # noqa: N802
+        super().changeEvent(event)
+        if event.type() == QEvent.Type.FontChange:
+            self.schedule_relayout()  # the cards have another height
 
     def showEvent(self, event) -> None:  # type: ignore[override]
         super().showEvent(event)
@@ -475,6 +492,7 @@ class _CardGrid(QWidget):
         # Reparent every card to self BEFORE destroying row widgets.
         # addWidget() transfers Qt parent ownership to the row; if we delete
         # the row first the cards go with it (shiboken crash).
+        focused = next((card for card in self._cards if isValid(card) and card.hasFocus()), None)
         for card in self._cards:
             if isValid(card):
                 card.setParent(self)  # type: ignore[arg-type]
@@ -499,8 +517,12 @@ class _CardGrid(QWidget):
         self._layout.addStretch()
 
         n_rows = (len(self._cards) + cols - 1) // cols if self._cards else 0
-        total_h = n_rows * _CARD_H + max(0, n_rows - 1) * _CARD_SPACING
+        total_h = n_rows * card_height() + max(0, n_rows - 1) * _CARD_SPACING
         self.setMinimumHeight(max(total_h, 0))
+        # Moving a card to another row takes the keyboard away from it.
+        if focused is not None:
+            focused.setFocus(Qt.FocusReason.OtherFocusReason)
+        self._keys.come_back()
 
 
 # ---------------------------------------------------------------------------
@@ -572,6 +594,7 @@ class LibraryTab(QWidget):
 
         scroll = QScrollArea()
         scroll.setWidget(self._grid)
+        scroll.setFocusPolicy(Qt.FocusPolicy.NoFocus)  # its cards have it
         scroll.setWidgetResizable(True)
         scroll.setFrameShape(QFrame.Shape.NoFrame)
         scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
@@ -588,7 +611,7 @@ class LibraryTab(QWidget):
 
         # Status bar
         self._status_label = QLabel("Scanning…")
-        self._status_label.setStyleSheet("color: #888; font-size: 11px;")
+        look.text(self._status_label, "muted", 11)
         root.addWidget(self._status_label)
 
     def _build_toolbar(self) -> QHBoxLayout:
@@ -599,7 +622,7 @@ class LibraryTab(QWidget):
         self._search = QLineEdit()
         self._search.setPlaceholderText("Search wallpapers…")
         self._search.setClearButtonEnabled(True)
-        self._search.setFixedHeight(30)
+        self._search.setMinimumHeight(30)
         self._search.textChanged.connect(self._apply_filter)
         toolbar.addWidget(self._search, 1)
 
@@ -609,7 +632,7 @@ class LibraryTab(QWidget):
             btn = QPushButton(label)
             btn.setCheckable(True)
             btn.setChecked(key == "all")
-            btn.setFixedHeight(30)
+            btn.setMinimumHeight(30)
             btn.clicked.connect(lambda checked, k=key: self._set_type_filter(k))
             btn.setProperty("filterKey", key)
             setattr(self, f"_btn_{key}", btn)
@@ -624,7 +647,7 @@ class LibraryTab(QWidget):
 
         self._btn_favourites = QPushButton("★ Favourites")
         self._btn_favourites.setCheckable(True)
-        self._btn_favourites.setFixedHeight(30)
+        self._btn_favourites.setMinimumHeight(30)
         self._btn_favourites.setToolTip("Show only favourites")
         self._btn_favourites.clicked.connect(self._set_only_favourites)
         toolbar.addWidget(self._btn_favourites)
@@ -634,7 +657,7 @@ class LibraryTab(QWidget):
         toolbar.addStretch()
 
         workshop_btn = QPushButton("Workshop")
-        workshop_btn.setFixedHeight(30)
+        workshop_btn.setMinimumHeight(30)
         workshop_btn.setToolTip(
             "Find new wallpapers in the Steam Workshop.\n"
             "Press Ctrl+R here when Steam has downloaded them."
@@ -643,7 +666,7 @@ class LibraryTab(QWidget):
         toolbar.addWidget(workshop_btn)
 
         folders_btn = QPushButton("Folders")
-        folders_btn.setFixedHeight(30)
+        folders_btn.setMinimumHeight(30)
         folders_btn.setToolTip("Add folders with your own wallpapers")
         self._folder_menu = QMenu(folders_btn)
         self._folder_menu.aboutToShow.connect(self._fill_folder_menu)
@@ -655,7 +678,7 @@ class LibraryTab(QWidget):
     def _build_rating_button(self) -> QPushButton:
         """Build the button with a check box for every age rating."""
         self._btn_rating = QPushButton()
-        self._btn_rating.setFixedHeight(30)
+        self._btn_rating.setMinimumHeight(30)
         self._btn_rating.setToolTip("Choose which age ratings the library shows")
         menu = QMenu(self._btn_rating)
         self._rating_boxes: dict[str, QCheckBox] = {}
@@ -693,10 +716,7 @@ class LibraryTab(QWidget):
         self._clear_btn = QPushButton("✕ Clear filters")
         self._clear_btn.setFlat(True)
         self._clear_btn.setCursor(Qt.CursorShape.PointingHandCursor)
-        self._clear_btn.setStyleSheet(
-            "QPushButton { color: #888; font-size: 11px; padding: 0 4px; }"
-            "QPushButton:hover { color: #ccc; }"
-        )
+        self._clear_btn.setFont(look.font(11))
         self._clear_btn.clicked.connect(self._clear_filters)
         self._clear_btn.hide()
         outer.addWidget(self._clear_btn)
@@ -876,18 +896,9 @@ class LibraryTab(QWidget):
             btn = QPushButton(tag)
             btn.setCheckable(True)
             btn.setChecked(tag in self._active_tags)
-            btn.setFixedHeight(24)
-            btn.setStyleSheet(
-                "QPushButton {"
-                "  background:#2a2a2a; border:1px solid #444;"
-                "  border-radius:10px; color:#bbb; padding:0 8px;"
-                "  font-size:11px;"
-                "}"
-                "QPushButton:checked {"
-                "  background:#2979FF; border-color:#2979FF; color:#fff;"
-                "}"
-                "QPushButton:hover:!checked { border-color:#666; color:#eee; }"
-            )
+            btn.setMinimumHeight(24)
+            btn.setStyleSheet(_CHIP)
+            btn.setFont(look.font(11))
             btn.clicked.connect(lambda _chk, t=tag: self._toggle_tag(t))
             self._chips_layout.addWidget(btn)
             self._tag_buttons[tag] = btn

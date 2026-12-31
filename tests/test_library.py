@@ -304,9 +304,9 @@ def _grid_heights(tab):
     rows = [grid._layout.itemAt(i).widget() for i in range(grid._layout.count())]
     rows = [row for row in rows if row is not None]
     count = len(rows)
-    needed = count * library_tab._CARD_H + (count - 1) * library_tab._CARD_SPACING
+    needed = count * library_tab.card_height() + (count - 1) * library_tab._CARD_SPACING
     steps = {below.y() - above.y() for above, below in zip(rows, rows[1:])}
-    assert steps <= {library_tab._CARD_H + library_tab._CARD_SPACING}
+    assert steps <= {library_tab.card_height() + library_tab._CARD_SPACING}
     return count, grid.minimumHeight(), needed, grid.minimumHeight() - (rows[-1].y() + rows[-1].height())
 
 

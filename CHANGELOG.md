@@ -33,6 +33,14 @@ All notable changes to Mural are documented here.
   Export button.
 - "Pause when graphics memory runs low" works with AMD cards. The wallpapers no longer come and go while a game needs
   the memory.
+- "Next Wallpaper", "Close Mural" (the wallpapers keep running) and "Stop Wallpapers and Quit" in the menus of the
+  window and the tray icon. Before, File > Quit only hid the window.
+- Moving between wallpapers with the arrow keys; Enter shows one, Space selects it.
+- The window tells in words whether wallpapers are running, stopped or paused.
+- Fixed: on a light desktop, parts of the window were dark and some texts nearly invisible. Colours now follow the
+  desktop, also while Mural is open.
+- Fixed: cut off texts with a large font, and blurred thumbnails on scaled screens.
+- Fixed: the Tab key got stuck in the tables of the Settings, and many buttons had no name for screen readers.
 - Favourites: click the star on a wallpaper, and show only those with the button above the library.
 - Choosing which age ratings the library shows. Wallpapers without a rating have their own entry.
 - Opening a wallpaper's page, or the whole Workshop, in Steam, to subscribe or unsubscribe there.

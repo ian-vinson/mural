@@ -40,6 +40,7 @@ from mural.config import DOWNLOAD_DIR
 from mural.core import automation, wallpapers
 from mural.core.automation import Rule
 from mural.core.library import LibraryState, extra_folders
+from mural.gui import look
 from mural.utils.properties import read_project
 
 logger = logging.getLogger(__name__)
@@ -109,11 +110,12 @@ class WallpaperChooser(QDialog):
         layout.addWidget(self.search)
         row = QHBoxLayout()
         self.list = QListWidget()
+        self.list.setAccessibleName("Wallpapers")
         self.list.currentItemChanged.connect(self._show)
         self.list.itemDoubleClicked.connect(lambda _item: self.accept())
         row.addWidget(self.list, 1)
         self._picture = QLabel()
-        self._picture.setFixedSize(220, 220)
+        self._picture.setFixedSize(look.grown(220), look.grown(220))
         self._picture.setAlignment(Qt.AlignmentFlag.AlignCenter)
         row.addWidget(self._picture)
         layout.addLayout(row, 1)
@@ -242,7 +244,7 @@ class RuleDialog(QDialog):
 
         self.note = QLabel()
         self.note.setWordWrap(True)
-        self.note.setStyleSheet("font-size: 11px; color: #888;")
+        look.text(self.note, "muted", 11)
         layout.addWidget(self.note)
         self.buttons = QDialogButtonBox(
             QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel
@@ -348,10 +350,11 @@ class AutomationBox(QGroupBox):
             "Changes here are saved at once."
         )
         note.setWordWrap(True)
-        note.setStyleSheet("font-size: 11px; color: #888;")
+        look.text(note, "muted", 11)
         layout.addWidget(note)
         self.list = QListWidget()
-        self.list.setFixedHeight(130)
+        self.list.setAccessibleName("Rules")
+        self.list.setFixedHeight(look.grown(130))
         self.list.setWordWrap(True)
         self.list.itemChanged.connect(self._on_ticked)
         self.list.itemDoubleClicked.connect(lambda _item: self._edit())

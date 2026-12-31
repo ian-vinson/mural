@@ -56,9 +56,9 @@ from pathlib import Path
 from collections.abc import Callable
 from typing import Any, ClassVar
 
-from PySide6.QtCore import QSignalBlocker, QSize, Qt, QTimer
+from PySide6.QtCore import QEvent, QSignalBlocker, QSize, Qt, QTimer
 from PySide6.QtCore import Signal
-from PySide6.QtGui import QAction, QColor, QCursor, QKeySequence, QPalette, QPixmap
+from PySide6.QtGui import QAction, QCursor, QKeySequence, QPixmap
 from PySide6.QtWidgets import (
     QApplication,
     QComboBox,
@@ -74,6 +74,8 @@ from PySide6.QtWidgets import (
     QSplitter,
     QStackedWidget,
     QStatusBar,
+    QSystemTrayIcon,
+    QTabBar,
     QToolTip,
     QVBoxLayout,
     QWidget,
@@ -85,7 +87,7 @@ from mural.core.library import extra_folders
 from mural.gui.fade_overlay import FadeOverlay
 from mural.gui.library_tab import LibraryTab
 from mural.gui.monitors_dialog import MonitorsDialog
-from mural.gui import notices
+from mural.gui import look, notices
 from mural.gui.notices import ENGINE_MISSING, EngineNotice
 from mural.gui.options_panel import OptionsPanel, PositionPreview
 from mural.gui.preview_run import PreviewRun
@@ -164,8 +166,8 @@ class _PreviewPanel(QWidget):
         self._picture_sizes: dict[str, QSize] = {}
         self._preview_run: PreviewRun | None = None
 
-        self.setMinimumWidth(_PREVIEW_MIN_W)
-        self.setMaximumWidth(_PREVIEW_MAX_W)
+        self.setMinimumWidth(look.grown(_PREVIEW_MIN_W))
+        self.setMaximumWidth(look.grown(_PREVIEW_MAX_W))
         self._build_ui()
         self._show_empty_state()
 
@@ -201,6 +203,7 @@ class _PreviewPanel(QWidget):
         scroll.setWidgetResizable(True)
         scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         scroll.setFrameShape(QFrame.Shape.NoFrame)
+        scroll.setFocusPolicy(Qt.FocusPolicy.NoFocus)  # its controls have it
         outer.addWidget(scroll, 1)
 
         # Metadata
@@ -212,7 +215,7 @@ class _PreviewPanel(QWidget):
 
         self._name_label = QLabel()
         self._name_label.setWordWrap(True)
-        self._name_label.setStyleSheet("font-size: 14px; font-weight: bold; color: #e0e0e0;")
+        look.text(self._name_label, "plain", 14, bold=True)
         layout.addWidget(self._name_label)
 
         self._type_label  = _meta_row("Type:", "")
@@ -229,11 +232,7 @@ class _PreviewPanel(QWidget):
 
         self._compat_label = QLabel()
         self._compat_label.setWordWrap(True)
-        self._compat_label.setStyleSheet(
-            "font-size: 11px; color: #FFA500;"
-            " background: rgba(220,140,0,0.1);"
-            " border-radius: 4px; padding: 4px 6px;"
-        )
+        look.text(self._compat_label, "warning", 11)
         self._compat_label.hide()
         meta_layout.addWidget(self._compat_label)
 
@@ -243,21 +242,21 @@ class _PreviewPanel(QWidget):
         cr_layout.setContentsMargins(0, 2, 0, 2)
         cr_layout.setSpacing(4)
         cr_lbl = QLabel("<b>Colors:</b>")
-        cr_lbl.setStyleSheet("font-size: 12px; color: #ccc;")
+        look.text(cr_lbl, "plain", 12)
         cr_layout.addWidget(cr_lbl)
         self._swatches: list[QPushButton] = []
         for _ in range(6):
             swatch = QPushButton()
-            swatch.setFixedSize(22, 22)
+            swatch.setFixedSize(look.grown(22), look.grown(22))
             swatch.setFlat(True)
             swatch.setCursor(Qt.CursorShape.PointingHandCursor)
             self._swatches.append(swatch)
             cr_layout.addWidget(swatch)
         cr_layout.addSpacing(4)
         self._export_btn = QPushButton("Export")
-        self._export_btn.setFixedHeight(22)
-        self._export_btn.setFixedWidth(54)
-        self._export_btn.setStyleSheet("font-size: 10px;")
+        self._export_btn.setMinimumHeight(22)
+        self._export_btn.setFixedWidth(look.grown(54))
+        self._export_btn.setFont(look.font(10))
         self._export_btn.clicked.connect(self._export_palette)
         cr_layout.addWidget(self._export_btn)
         cr_layout.addStretch()
@@ -277,14 +276,8 @@ class _PreviewPanel(QWidget):
 
         # Preview button
         self._preview_btn = QPushButton("▶ Preview")
-        self._preview_btn.setFixedHeight(30)
+        self._preview_btn.setMinimumHeight(30)
         self._preview_btn.setEnabled(False)
-        self._preview_btn.setStyleSheet(
-            "QPushButton { border: 1px solid #555; border-radius: 4px; background: transparent;"
-            " color: #e0e0e0; }"
-            "QPushButton:hover { border-color: #888; background: #2a2a2a; }"
-            "QPushButton:disabled { color: #555; border-color: #333; }"
-        )
         self._preview_btn.clicked.connect(self._on_preview_clicked)
         small_buttons = QHBoxLayout()
         small_buttons.addWidget(self._preview_btn)
@@ -293,24 +286,25 @@ class _PreviewPanel(QWidget):
         # Separator
         sep = QFrame()
         sep.setFrameShape(QFrame.Shape.HLine)
-        sep.setStyleSheet("color: #333;")
+        sep.setFrameShadow(QFrame.Shadow.Sunken)
         layout.addWidget(sep)
 
         # Monitor selector
         monitor_row = QHBoxLayout()
         monitor_row.addWidget(QLabel("Monitor:"))
         self._monitor_combo = QComboBox()
-        self._monitor_combo.setFixedHeight(28)
+        self._monitor_combo.setAccessibleName("Monitor")
+        self._monitor_combo.setMinimumHeight(28)
         self._monitor_combo.setSizePolicy(
             QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed
         )
         self._monitor_combo.currentTextChanged.connect(self._on_monitor_changed)
         monitor_row.addWidget(self._monitor_combo, 1)
         self._monitor_res_label = QLabel()
-        self._monitor_res_label.setStyleSheet("font-size: 11px; color: #555;")
+        look.text(self._monitor_res_label, "muted", 11)
         monitor_row.addWidget(self._monitor_res_label)
         self._arrange_btn = QPushButton("Arrange")
-        self._arrange_btn.setFixedHeight(28)
+        self._arrange_btn.setMinimumHeight(28)
         self._arrange_btn.setToolTip("Show a wallpaper on several monitors, or copy and swap what they show")
         self._arrange_menu = QMenu(self._arrange_btn)
         self._arrange_menu.aboutToShow.connect(self._fill_arrange_menu)
@@ -321,18 +315,18 @@ class _PreviewPanel(QWidget):
 
         # Action buttons
         self._apply_btn = QPushButton("Set as Wallpaper")
-        self._apply_btn.setFixedHeight(34)
+        self._apply_btn.setMinimumHeight(34)
         self._apply_btn.clicked.connect(self._on_apply)
         layout.addWidget(self._apply_btn)
 
         self._download_btn = QPushButton("Download to Library")
-        self._download_btn.setFixedHeight(30)
+        self._download_btn.setMinimumHeight(30)
         self._download_btn.hide()
         self._download_btn.clicked.connect(self._on_download)
         layout.addWidget(self._download_btn)
 
         self._open_btn = QPushButton("Open in File Manager")
-        self._open_btn.setFixedHeight(30)
+        self._open_btn.setMinimumHeight(30)
         self._open_btn.hide()
         self._open_btn.clicked.connect(self._on_open_folder)
         small_buttons.addWidget(self._open_btn)
@@ -419,10 +413,10 @@ class _PreviewPanel(QWidget):
 
         header = QHBoxLayout()
         icon = QLabel("♪")
-        icon.setStyleSheet("font-size: 13px; color: #888;")
+        look.text(icon, "muted")
         header.addWidget(icon)
         lbl = QLabel("Now Playing")
-        lbl.setStyleSheet("font-size: 11px; font-weight: bold; color: #aaa;")
+        look.text(lbl, "muted", 11, bold=True)
         header.addWidget(lbl)
         header.addStretch()
         v.addLayout(header)
@@ -430,22 +424,20 @@ class _PreviewPanel(QWidget):
         content = QHBoxLayout()
         content.setSpacing(8)
         self._np_art_label = QLabel()
-        self._np_art_label.setFixedSize(40, 40)
+        self._np_art_label.setFixedSize(look.grown(40), look.grown(40))
         self._np_art_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        self._np_art_label.setStyleSheet(
-            "background: #222; border-radius: 4px; color: #666; font-size: 18px;"
-        )
+        look.text(self._np_art_label, "muted", 18)
         self._np_art_label.setText("♪")
         content.addWidget(self._np_art_label)
 
         text_col = QVBoxLayout()
         text_col.setSpacing(2)
         self._np_title_label = QLabel()
-        self._np_title_label.setStyleSheet("font-size: 12px; font-weight: bold; color: #e0e0e0;")
+        look.text(self._np_title_label, "plain", 12, bold=True)
         self._np_title_label.setWordWrap(True)
         text_col.addWidget(self._np_title_label)
         self._np_artist_label = QLabel()
-        self._np_artist_label.setStyleSheet("font-size: 11px; color: #888;")
+        look.text(self._np_artist_label, "muted", 11)
         self._np_artist_label.setWordWrap(True)
         text_col.addWidget(self._np_artist_label)
         content.addLayout(text_col, 1)
@@ -706,10 +698,11 @@ class _PreviewPanel(QWidget):
                 hex_c = colors[i]
                 btn.setStyleSheet(
                     f"background-color: {hex_c};"
-                    "border: 1px solid rgba(255,255,255,0.15);"
+                    "border: 1px solid palette(mid);"
                     "border-radius: 3px;"
                 )
                 btn.setToolTip(hex_c)
+                btn.setAccessibleName(f"Copy the colour {hex_c}")
                 old_fn = getattr(btn, "_swatch_fn", None)
                 if old_fn is not None:
                     try:
@@ -917,7 +910,7 @@ def _meta_row(key: str, value: str) -> QLabel:
     """Return a styled metadata label showing ``key value``."""
     lbl = QLabel()
     lbl.setWordWrap(True)
-    lbl.setStyleSheet("font-size: 12px; color: #ccc;")
+    look.text(lbl, "plain", 12)
     _set_meta(lbl, key, value)
     return lbl
 
@@ -928,23 +921,6 @@ def _set_meta(label: QLabel, key: str, value: str) -> None:
         label.show()
     else:
         label.hide()
-
-
-def _dark_palette() -> QPalette:
-    """Readable on the panel's dark background, also if the desktop is light."""
-    palette = QPalette(QColor("#2b2b2b"), QColor("#141414"))
-    for role, colour in (
-        (QPalette.ColorRole.Base, "#383838"), (QPalette.ColorRole.Highlight, "#2979FF"),
-        (QPalette.ColorRole.PlaceholderText, "#888888"),
-    ):
-        palette.setColor(role, QColor(colour))
-    for role in (
-        QPalette.ColorRole.WindowText, QPalette.ColorRole.Text, QPalette.ColorRole.ButtonText,
-        QPalette.ColorRole.HighlightedText,
-    ):
-        palette.setColor(role, QColor("#e0e0e0"))
-        palette.setColor(QPalette.ColorGroup.Disabled, role, QColor("#777777"))
-    return palette
 
 
 def _size(resolution: str) -> QSize | None:
@@ -1015,6 +991,8 @@ class MainWindow(QMainWindow):
 
         self._known_monitors: list[str] | None = None
         self._shown_problem = ""
+        self._leaving = False
+        self.tray: QSystemTrayIcon | None = None
         self._welcome: WelcomeGuide | None = None
 
         self._build_ui()
@@ -1075,9 +1053,6 @@ class MainWindow(QMainWindow):
         )
         preview_frame = QFrame()
         preview_frame.setFrameShape(QFrame.Shape.NoFrame)
-        # A style sheet here would keep the colours from reaching the controls.
-        preview_frame.setAutoFillBackground(True)
-        preview_frame.setPalette(_dark_palette())
         pf_layout = QVBoxLayout(preview_frame)
         pf_layout.setContentsMargins(0, 0, 0, 0)
         pf_layout.addWidget(self._preview)
@@ -1089,42 +1064,24 @@ class MainWindow(QMainWindow):
 
     def _build_tab_bar(self) -> QWidget:
         bar_widget = QWidget()
-        bar_widget.setFixedHeight(42)
-        bar_widget.setStyleSheet(
-            "background: #1A1A2E; border-bottom: 1px solid #2a2a2a;"
-        )
         layout = QHBoxLayout(bar_widget)
-        layout.setContentsMargins(8, 0, 8, 0)
+        layout.setContentsMargins(8, 4, 8, 0)
         layout.setSpacing(0)
 
-        btn_style = (
-            "QPushButton {"
-            "  background: transparent; color: #aaa;"
-            "  border: none; padding: 0 18px; font-size: 13px; height: 42px;"
-            "}"
-            "QPushButton:checked {"
-            "  color: #fff; border-bottom: 2px solid #2979FF;"
-            "}"
-            "QPushButton:hover:!checked { color: #ddd; }"
-        )
-
-        self._tab_btns: list[QPushButton] = []
-        for i, label in enumerate(("Library", "Platform", "Playlist", "Settings")):
-            btn = QPushButton(label)
-            btn.setCheckable(True)
-            btn.setChecked(i == 0)
-            btn.setStyleSheet(btn_style)
-            btn.clicked.connect(lambda _, idx=i: self._switch_tab(idx))
-            self._tab_btns.append(btn)
-            layout.addWidget(btn)
+        self._tabs = QTabBar()
+        self._tabs.setAccessibleName("Pages")
+        self._tabs.setDocumentMode(True)
+        self._tabs.setDrawBase(False)
+        self._tabs.setExpanding(False)
+        for label in ("Library", "Platform", "Playlist", "Settings"):
+            self._tabs.addTab(label)
+        self._tabs.currentChanged.connect(self._switch_tab)
+        layout.addWidget(self._tabs)
 
         layout.addStretch()
 
-        # Service indicator dot
-        self._service_dot = QLabel("●")
-        self._service_dot.setToolTip("Core Service status")
-        self._service_dot.setStyleSheet("color: #FF5252; font-size: 16px; padding-right: 8px;")
-        layout.addWidget(self._service_dot)
+        self._service_status = QLabel()
+        layout.addWidget(self._service_status)
 
         return bar_widget
 
@@ -1137,10 +1094,14 @@ class MainWindow(QMainWindow):
         refresh_action.triggered.connect(self._library_tab.refresh)
         file_menu.addAction(refresh_action)
         file_menu.addSeparator()
-        quit_action = QAction("&Quit", self)
-        quit_action.setShortcut(QKeySequence("Ctrl+Q"))
-        quit_action.triggered.connect(self.close)
-        file_menu.addAction(quit_action)
+        self.close_action = QAction("&Close Mural", self)
+        self.close_action.setShortcut(QKeySequence("Ctrl+Q"))
+        self.close_action.setToolTip("The wallpapers keep running")
+        self.close_action.triggered.connect(self.leave)
+        self.quit_action = QAction("Stop Wallpapers and &Quit", self)
+        self.quit_action.triggered.connect(self.stop_and_leave)
+        file_menu.addActions([self.close_action, self.quit_action])
+        file_menu.setToolTipsVisible(True)
 
         view_menu = menubar.addMenu("&View")
         lib_action = QAction("&Library", self)
@@ -1157,7 +1118,11 @@ class MainWindow(QMainWindow):
         sett_action.triggered.connect(lambda: self._switch_tab(3))
         view_menu.addActions([lib_action, plat_action, play_action, sett_action])
 
-        service_menu = menubar.addMenu("&Service")
+        service_menu = menubar.addMenu("&Wallpapers")
+        self.next_action = QAction("&Next Wallpaper", self)
+        self.next_action.setEnabled(False)
+        self.next_action.triggered.connect(self._next_wallpaper)
+        service_menu.addAction(self.next_action)
         self.pause_action = QAction("&Pause Wallpapers", self)
         self.pause_action.setShortcut(QKeySequence("Ctrl+P"))
         self.pause_action.setCheckable(True)
@@ -1176,11 +1141,11 @@ class MainWindow(QMainWindow):
             action.triggered.connect(lambda on, name=method: self._switch(name, on))
             service_menu.addAction(action)
         service_menu.addSeparator()
-        start_action = QAction("Start Core Service", self)
+        start_action = QAction("Start Mural's Helper", self)
         start_action.triggered.connect(self._start_service)
-        restart_action = QAction("Restart Core Service", self)
+        restart_action = QAction("Restart Mural's Helper", self)
         restart_action.triggered.connect(self._restart_service)
-        stop_action = QAction("Stop Core Service", self)
+        stop_action = QAction("Stop Mural's Helper", self)
         stop_action.triggered.connect(self._stop_service)
         service_menu.addActions([start_action, restart_action, stop_action])
 
@@ -1242,8 +1207,7 @@ class MainWindow(QMainWindow):
     def _switch_tab(self, index: int) -> None:
         """Switch the left stack to *index* and update tab button states."""
         self._stack.setCurrentIndex(index)
-        for i, btn in enumerate(self._tab_btns):
-            btn.setChecked(i == index)
+        self._tabs.setCurrentIndex(index)
 
         # Hide preview panel when Playlist (2) or Settings (3) is active.
         show_preview = index not in (2, 3)
@@ -1316,7 +1280,7 @@ class MainWindow(QMainWindow):
         """Show a playlist chooser, then add *info* to the selected playlist."""
         if not self._core:
             self.statusBar().showMessage(
-                "Service unavailable — start mural-core.service", 5000
+                "Mural's helper isn't running. Start it in the Wallpapers menu.", 5000
             )
             return
         try:
@@ -1376,6 +1340,19 @@ class MainWindow(QMainWindow):
         except Exception as exc:
             self._status_bar_label.setText(f"That didn't work: {exc}")
         self._update_status_bar()
+
+    def _next_wallpaper(self) -> None:
+        try:
+            if not self._core.NextWallpaper():
+                self._tell("There is no other wallpaper to show")
+        except Exception as exc:
+            self._tell(f"That didn't work: {exc}")
+
+    def _tell(self, message: str) -> None:
+        """Say something, beside the tray icon if the window is closed."""
+        self.statusBar().showMessage(message, 6000)
+        if self.tray and not self.isVisible():
+            self.tray.showMessage("Mural", message)
 
     def _show_status(self, status: dict) -> None:
         """Show changes that happened outside this window."""
@@ -1496,45 +1473,72 @@ class MainWindow(QMainWindow):
             self._engine_notice.show_missing(True, again=True)
 
     def _update_status_bar(self) -> None:
-        """Poll the Core Service for status and update the indicator dot."""
-        running = paused = False
+        """Poll the Core Service for status and show it."""
+        answers = running = paused = stopped = False
         engine = ""
         if self._core:
             try:
                 status = _read_status(self._core)
                 running = bool(status.get("running", False))
                 paused = bool(status.get("paused", False))
+                stopped = bool(status.get("stopped_by_user", False))
                 about = json.loads(status.get("engine", "{}"))
                 discovery.remember_engine(about.get("path", ""))
                 self._engine_notice.show_missing(_engine_missing(about))
                 self._preview.set_engine(about)
                 engine = f"\nEngine: {about.get('name') or 'unknown'} {about.get('version', '')}"
+                answers = True
                 self.pause_action.setEnabled(True)
                 self.pause_action.setChecked(bool(status.get("paused_by_user", False)))
                 self._show_status(status)
             except Exception:
                 logger.debug("Could not read the service's status", exc_info=True)
 
-        colour = "#FFB300" if paused else "#00C853" if running else "#FF5252"
-        self._service_dot.setStyleSheet(
-            f"color: {colour}; font-size: 16px; padding-right: 8px;"
+        self.next_action.setEnabled(answers)
+        shown, tone = (
+            ("Mural's helper isn't running", "bad") if not answers
+            else ("Wallpapers stopped", "muted") if stopped
+            else ("Wallpapers paused", "warning") if paused
+            else ("Wallpapers running", "good") if running
+            else ("No wallpaper is running", "bad")
         )
-        self._service_dot.setToolTip(
-            ("Wallpapers: paused" if paused else "Wallpapers: running" if running
-             else "Wallpapers: stopped") + engine.rstrip()
-        )
+        self._service_status.setText(f"● {shown}")
+        look.text(self._service_status, tone, 12)
+        self._service_status.setToolTip(engine.strip())
 
     # ------------------------------------------------------------------
     # Window close
     # ------------------------------------------------------------------
 
+    def changeEvent(self, event) -> None:  # type: ignore[override]  # noqa: N802
+        if event.type() in (QEvent.Type.PaletteChange, QEvent.Type.FontChange):
+            # Later, when every control has the new colours.
+            QTimer.singleShot(0, self, lambda: look.refresh(self))
+        super().changeEvent(event)
+
     def closeEvent(self, event) -> None:  # type: ignore[override]
-        """Hide to tray instead of quitting when a tray icon is present."""
+        """Hide while there is a tray icon to come back from, unless Mural is being closed."""
         self._preview.stop_preview()
-        from PySide6.QtWidgets import QApplication  # noqa: PLC0415
-        app = QApplication.instance()
-        if app and hasattr(app, "tray") and app.tray.isVisible():  # type: ignore[attr-defined]
+        if self.tray and self.tray.isVisible() and not self._leaving:
             self.hide()
             event.ignore()
         else:
             event.accept()
+
+    def leave(self) -> None:
+        """Close Mural, also its tray icon. The wallpapers are the helper's and stay."""
+        self._leaving = True
+        self._preview.stop_preview()
+        QApplication.quit()
+
+    def stop_and_leave(self) -> None:
+        """Stop the wallpapers until the next login or until somebody starts them, and close Mural."""
+        try:
+            if self._core:
+                self._core.SetStopped(True)
+        except Exception as exc:
+            # Without its helper Mural has no wallpapers to stop.
+            if self._helper_answers():
+                self._tell(f"The wallpapers couldn't be stopped, so Mural stays open: {exc}")
+                return
+        self.leave()
