@@ -142,7 +142,10 @@ def test_labels_follow_the_desktop_while_mural_is_open(desktop, window):
     font = APP.font()
     font.setPointSize(font.pointSize() * 2)
     APP.setFont(font)
-    QTest.qWait(30)
+    # the window waits until all changes have arrived, which takes longer on a busy computer
+    end = time.monotonic() + 5
+    while not ("#4cd07d" in label.styleSheet() and label.sizeHint().height() > before * 1.5) and time.monotonic() < end:
+        QTest.qWait(10)
     assert look.colour("good").name() == "#4cd07d" and "#4cd07d" in label.styleSheet()
     assert label.sizeHint().height() > before * 1.5
 

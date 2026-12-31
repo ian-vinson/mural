@@ -347,7 +347,9 @@ def test_the_last_change_wins(tmp_path):
     _until(log.exists)
     theme.changed(folders[1], main_monitor=False)
     theme.changed(folders[2], main_monitor=False)
-    for _ in range(2):
+    for count in (1, 2):
+        # the one before may still be holding the pipe, and would take this away from the next
+        _until(lambda count=count: len(log.read_text().splitlines()) == count)
         with (tmp_path / "go").open("w") as go:
             go.write("\n")
     _until(lambda: not theme._busy)
