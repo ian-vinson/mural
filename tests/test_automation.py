@@ -193,7 +193,7 @@ class Service(MuralCoreService):
         self._playlist_last_tick, self._playlist_next_interval, self._tick_timer_id = {}, {}, None
         self._playlist_went_on = {}
         self._runner = engine and BackendRunner(binary_path=engine.binary, on_running_changed=lambda _running: None)
-        self._enabled, self._pause_reasons, self._plasma_desktop = True, set(), None
+        self._pause_reasons, self._plasma_desktop = set(), None
         self._theming, self._matched = Colours(), None
         self._history = History()
         self._init_automation()

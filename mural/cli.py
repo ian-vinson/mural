@@ -45,24 +45,38 @@ def cmd_get(args: argparse.Namespace) -> int:
     return 0
 
 
+def _status(proxy) -> dict:
+    return {key: value.unpack() if hasattr(value, "unpack") else value for key, value in proxy.GetStatus().items()}
+
+
+def _say_pause(proxy) -> None:
+    """Whether the wallpapers move now, and if not, why."""
+    from mural.core import pausing
+    status = _status(proxy)
+    if not status.get("paused"):
+        print("Wallpaper rendering resumed.")
+        return
+    print(pausing.sentence(status))
+
+
 def cmd_pause(_args: argparse.Namespace) -> int:
     proxy = _get_proxy()
     proxy.SetEnabled(False)
-    print("Wallpaper rendering paused.")
+    _say_pause(proxy)
     return 0
 
 
 def cmd_resume(_args: argparse.Namespace) -> int:
     proxy = _get_proxy()
     proxy.SetEnabled(True)
-    print("Wallpaper rendering resumed.")
+    _say_pause(proxy)
     return 0
 
 
 def cmd_toggle(_args: argparse.Namespace) -> int:
     proxy = _get_proxy()
-    now_paused = bool(proxy.TogglePause())
-    print("Wallpaper rendering paused." if now_paused else "Wallpaper rendering resumed.")
+    proxy.TogglePause()
+    _say_pause(proxy)
     return 0
 
 
@@ -127,13 +141,18 @@ def cmd_random(_args: argparse.Namespace) -> int:
 
 def cmd_status(_args: argparse.Namespace) -> int:
     proxy = _get_proxy()
-    status = proxy.GetStatus()
+    from mural.core import pausing
+    status = _status(proxy)
     running = bool(status.get("running", False))
     pid = int(status.get("pid", 0))
     version = str(status.get("version", "?"))
     desktop = str(status.get("desktop", "?"))
     monitors = list(status.get("monitors", []))
     print(f"Status:   {'running' if running else 'stopped'}")
+    if status.get("paused"):
+        print(f"          {pausing.sentence(status)}")
+        if pausing.can_resume(status):
+            print("          Go on with: mural-cli resume")
     print(f"PID:      {pid or '(none)'}")
     print(f"Version:  {version}")
     print(f"Desktop:  {desktop}")

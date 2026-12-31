@@ -298,8 +298,8 @@ def test_next_wallpaper_says_when_there_is_none(window, quits):
 
 
 @pytest.mark.parametrize(("status", "text"), [
-    ({}, "Wallpapers running"), ({"paused": True}, "Wallpapers paused"),
-    ({"paused": True, "stopped_by_user": True}, "Wallpapers stopped"), ({"running": False}, "No wallpaper is running"),
+    ({}, "Wallpapers running"), ({"paused": True}, "Paused"),
+    ({"paused": True, "stopped_by_user": True, "pause": '{"stopped": ""}'}, "Stopped: you stopped it"), ({"running": False}, "No wallpaper is running"),
 ])
 def test_status_is_written_out(window, status, text):
     assert window(_Core(status))._service_status.text() == f"● {text}"

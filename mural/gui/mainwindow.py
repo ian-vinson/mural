@@ -82,7 +82,7 @@ from PySide6.QtWidgets import (
 )
 
 from mural.backend import discovery, steam
-from mural.core import options, wallpapers
+from mural.core import options, pausing, wallpapers
 from mural.core.library import extra_folders
 from mural.core.monitor_manager import normalize_monitor_name
 from mural.gui import look, monitors, notices
@@ -1105,8 +1105,7 @@ def _showing(status: dict[str, Any], core: Any) -> dict[str, Showing]:
     else:
         shown = json.loads(said)
     state = (
-        "Stopped" if status.get("stopped_by_user")
-        else "Paused" if status.get("paused")
+        pausing.sentence(status) if status.get("paused")
         else "" if status.get("running", True)
         else "Not running"
     )
@@ -1247,6 +1246,13 @@ class MainWindow(QMainWindow):
 
         self._service_status = QLabel()
         layout.addWidget(self._service_status)
+        # Only while nothing else than the user holds the wallpapers
+        self._resume_btn = QPushButton("Resume")
+        self._resume_btn.setToolTip("Let the wallpapers move again")
+        self._resume_btn.clicked.connect(self._toggle_pause)
+        self._resume_btn.hide()
+        layout.addSpacing(8)
+        layout.addWidget(self._resume_btn)
 
         return bar_widget
 
@@ -1295,7 +1301,6 @@ class MainWindow(QMainWindow):
         service_menu.addAction(self.previous_action)
         self.pause_action = QAction("&Pause Wallpapers", self)
         self.pause_action.setShortcut(QKeySequence("Ctrl+P"))
-        self.pause_action.setCheckable(True)
         self.pause_action.setEnabled(False)
         self.pause_action.triggered.connect(self._toggle_pause)
         service_menu.addAction(self.pause_action)
@@ -1522,6 +1527,18 @@ class MainWindow(QMainWindow):
         self._preview.refresh_monitors()
         self._update_status_bar()
 
+    def _name_pause_action(self, status: dict) -> None:
+        """Offer what pressing it does now."""
+        # If something else pauses them too, "Resume" would change nothing one can see.
+        others = bool(status.get("paused")) and not pausing.can_resume(status)
+        self.pause_action.setEnabled(True)
+        self.pause_action.setCheckable(others)
+        self.pause_action.setChecked(others and bool(status.get("paused_by_user", False)))
+        self.pause_action.setText(
+            "Keep Wallpapers &Paused" if others
+            else "&Resume Wallpapers" if status.get("paused") else "&Pause Wallpapers"
+        )
+
     def _toggle_pause(self) -> None:
         try:
             self._core.TogglePause()
@@ -1682,22 +1699,21 @@ class MainWindow(QMainWindow):
 
     def _update_status_bar(self) -> None:
         """Poll the Core Service for status and show it."""
-        answers = running = paused = stopped = False
+        answers = running = False
+        paused, can_resume = "", False
         engine = ""
         if self._core:
             try:
                 status = _read_status(self._core)
                 running = bool(status.get("running", False))
-                paused = bool(status.get("paused", False))
-                stopped = bool(status.get("stopped_by_user", False))
+                paused, can_resume = pausing.sentence(status), pausing.can_resume(status)
                 about = json.loads(status.get("engine", "{}"))
                 discovery.remember_engine(about.get("path", ""))
                 self._engine_notice.show_missing(_engine_missing(about))
                 self._preview.set_engine(about)
                 engine = f"\nEngine: {about.get('name') or 'unknown'} {about.get('version', '')}"
                 answers = True
-                self.pause_action.setEnabled(True)
-                self.pause_action.setChecked(bool(status.get("paused_by_user", False)))
+                self._name_pause_action(status)
                 self._show_status(status)
                 self._preview.refresh_map()
             except Exception:
@@ -1709,11 +1725,13 @@ class MainWindow(QMainWindow):
             self._preview.show_earlier({})
         shown, tone = (
             ("Mural's helper isn't running", "bad") if not answers
-            else ("Wallpapers stopped", "muted") if stopped
-            else ("Wallpapers paused", "warning") if paused
+            else (paused, "warning") if paused
             else ("Wallpapers running", "good") if running
             else ("No wallpaper is running", "bad")
         )
+        self._resume_btn.setVisible(can_resume)
+        if self.tray:
+            self.tray.setToolTip(f"Mural\n{shown}")
         self._service_status.setText(f"● {shown}")
         look.text(self._service_status, tone, 12)
         self._service_status.setToolTip(engine.strip())

@@ -61,7 +61,7 @@ class Service(MuralCoreService):
         self._playlists = PlaylistStore()
         self._runner = BackendRunner(binary_path=engine.binary, on_running_changed=lambda _running: None)
         self._init_automation()
-        self._enabled, self._pause_reasons, self._plasma_desktop = True, set(), None
+        self._pause_reasons, self._plasma_desktop = set(), None
         self._matched, self._theming = None, SimpleNamespace(changed=lambda *_args, **_kw: None)
         self._history = History()
 

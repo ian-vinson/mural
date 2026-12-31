@@ -7,6 +7,8 @@ All notable changes to Mural are documented here.
 ## [Unreleased]
 
 ### Added
+- Mural says why the wallpapers stand still, for example "Paused: fullscreen game, on battery", and offers to resume
+  only when that helps.
 - "Previous Wallpaper" goes back through the last 20 of each monitor: in the window, the tray, as a KDE shortcut and
   with `mural-cli previous`.
 - An icon of its own, and an entry in the app menu. `uninstall.sh` removes Mural again and keeps your settings.
@@ -84,6 +86,7 @@ All notable changes to Mural are documented here.
 - Double-clicking a wallpaper uses the monitor chosen in the panel instead of always the first one.
 
 ### Fixed
+- `mural-cli resume` didn't undo a pause made in the window, and the window didn't undo `mural-cli pause`.
 - `install.sh` left out `mural-cli`, which the keyboard shortcuts need.
 - Web wallpapers lost what they had stored when Mural's service stopped, for example at logout.
 - "Next" showed the same wallpaper again every other time, because Steam's folder was listed twice.

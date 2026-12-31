@@ -59,7 +59,7 @@ from mural.backend import quality, steam, transitions
 from mural.backend.discovery import DiscoveryResult, discover, find_lwe_binary
 from mural.backend.runner import RUNTIME_DIR, BackendRunner, WallpaperAssignment
 from mural.config import config as _cfg, DOWNLOAD_DIR
-from mural.core import automation, login_screen, ratings, shortcuts, used, wallpapers
+from mural.core import automation, login_screen, pausing, ratings, shortcuts, used, wallpapers
 from mural.core.automation import Rule, RuleStore, Watch
 from mural.core.history import History
 from mural.core.theming import Theming
@@ -331,7 +331,6 @@ class MuralCoreService(IMuralCore):
         self._detection = detection
         self._discovery = discovery
         self._loop = loop
-        self._enabled = True
 
         self._monitor_manager = MonitorManager(
             session=detection.session,
@@ -655,29 +654,28 @@ class MuralCoreService(IMuralCore):
 
     def SetEnabled(self, enabled: bool) -> None:  # type: ignore[override]
         logger.info("SetEnabled(%r)", enabled)
-        self._enabled = enabled
         if enabled:
-            self._pause_reasons.discard("stopped")
-        if not self._runner:
-            return
-        if enabled:
-            self._apply_all()  # _apply_all checks _pause_reasons internally
+            self._pause_reasons -= pausing.BY_USER
+            self._apply_all()
         else:
-            self._runner.pause()
+            self._set_pause("manual", True, "pause")
 
     def TogglePause(self) -> bool:  # type: ignore[override]
-        if self._pause_reasons & {"manual", "stopped"}:
-            self._pause_reasons -= {"manual", "stopped"}
-            if not self._pause_reasons:
-                self._apply_all()
-            logger.info("TogglePause → resumed")
-            return False
-        else:
-            if self._runner:
-                self._runner.pause()
-            self._pause_reasons.add("manual")
-            logger.info("TogglePause → paused")
-            return True
+        self.SetEnabled(bool(self._pause_reasons & pausing.BY_USER))
+        return bool(self._pause_reasons)
+
+    def _why_paused(self) -> dict[str, str]:
+        """The reasons, each with the app it's about, if there is one."""
+        apps = {
+            "app": self._app_pause_name,
+            "fullscreen": self._fullscreen_app() or "",
+            "rule": next((rule.app for rule in self._active_rules if rule.then == "pause"), ""),
+        }
+        why = {}
+        for reason in self._pause_reasons:
+            app = apps.get(reason, "")
+            why[reason] = app if pausing.is_game(app) else shortcuts.app_name(f"{app}.desktop") or app if app else ""
+        return why
 
     def SetStopped(self, stopped: bool) -> None:  # type: ignore[override]
         self._set_pause("stopped", bool(stopped), "stop")
@@ -783,7 +781,8 @@ class MuralCoreService(IMuralCore):
             "running": GLib.Variant("b", running),
             "pid": GLib.Variant("i", pid),
             "switches_live": GLib.Variant("b", bool(running and self._runner.switches_live)),
-            "paused": GLib.Variant("b", bool(self._pause_reasons) or not self._enabled),
+            "paused": GLib.Variant("b", bool(self._pause_reasons)),
+            "pause": GLib.Variant("s", json.dumps(self._why_paused())),
             # Also if the wallpapers go on then. Only Plasma tells it.
             "fullscreen": GLib.Variant("b", bool(self._windows.fullscreen)),
             "stopped_by_user": GLib.Variant("b", "stopped" in self._pause_reasons),
@@ -1049,8 +1048,6 @@ class MuralCoreService(IMuralCore):
         """Build current assignments and (re)start lwe."""
         if not self._runner:
             return False
-        if not self._enabled:
-            return False
         if self._pause_reasons:
             if not self._runner.paused:
                 return False  # battery or app rule has stopped the engine
@@ -1166,7 +1163,6 @@ class MuralCoreService(IMuralCore):
         """
         if (
             self._runner
-            and self._enabled
             and not self._pause_reasons
             and self._monitor_manager.active_assignments()
             and not self._runner.is_running()
@@ -1469,14 +1465,17 @@ class MuralCoreService(IMuralCore):
 
         # Elsewhere the engine looks for fullscreen windows itself.
         on_fullscreen = str(_cfg.get("on_app_fullscreen", "pause"))
-        app = self._windows.fullscreen_app(
+        self._set_pause("fullscreen", self._fullscreen_app() is not None and on_fullscreen != "keep", on_fullscreen)
+
+    def _fullscreen_app(self) -> str | None:
+        """The fullscreen app the wallpapers pause for. Only Plasma tells it."""
+        return self._windows.fullscreen_app(
             bool(_cfg.get("fullscreen_pause_only_active", False)),
             [
                 name for app in _cfg.get("fullscreen_ignore_appids", [])
                 for name in (str(app), f"steam_app_{app}")
             ],
         )
-        self._set_pause("fullscreen", app is not None and on_fullscreen != "keep", on_fullscreen)
 
     def _set_pause(self, reason: str, wanted: bool, how: str) -> None:
         """Add or remove one reason for the wallpapers to stand still."""
