@@ -96,6 +96,7 @@ from mural.gui.playlist_tab import PlaylistTab
 from mural.gui.settings_tab import SettingsTab
 from mural.gui.wallpaper_card import WallpaperInfo
 from mural.gui.welcome import Checks, WelcomeGuide, is_new_user
+from mural.gui.window_size import WindowSize
 from mural.gui.workers import Worker
 from mural.utils.properties import resolve
 
@@ -1001,8 +1002,7 @@ class MainWindow(QMainWindow):
 
         from mural import __version__
         self.setWindowTitle(f"Mural {__version__}")
-        self.setMinimumSize(_WIN_MIN_W, _WIN_MIN_H)
-        self.resize(1400, 860)
+        self._size = WindowSize(self, QSize(_WIN_MIN_W, _WIN_MIN_H))
         screen = QApplication.primaryScreen()
         if screen:
             geo = screen.geometry()
