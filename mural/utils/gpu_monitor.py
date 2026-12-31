@@ -1,11 +1,15 @@
 # mural/utils/gpu_monitor.py
 # GPL v3 — see LICENSE
-"""Lightweight GPU VRAM query using vendor-specific CLI tools (nvidia-smi, rocm-smi)."""
+"""How much graphics memory is free, from the AMD driver, nvidia-smi or rocm-smi."""
 
 from __future__ import annotations
 
 import subprocess
 from dataclasses import dataclass
+from pathlib import Path
+
+_CARDS = Path("/sys/class/drm")
+_MIB = 1024 * 1024
 
 
 @dataclass
@@ -16,8 +20,22 @@ class GpuMemory:
     vendor: str
 
 
+def _from_amd_driver() -> GpuMemory | None:
+    """What the kernel says about the AMD card with the most memory: beside it, the processor's own is small."""
+    found: list[GpuMemory] = []
+    for file in _CARDS.glob("card*/device/mem_info_vram_total"):
+        try:
+            total = int(file.read_text()) // _MIB
+            used = int(file.with_name("mem_info_vram_used").read_text()) // _MIB
+        except (OSError, ValueError):
+            continue
+        if total > 0:
+            found.append(GpuMemory(total, used, max(0, total - used), "amd"))
+    return max(found, key=lambda card: card.total_mb, default=None)
+
+
 def get_gpu_memory() -> GpuMemory | None:
-    """Return VRAM stats from nvidia-smi or rocm-smi, or None if neither is available."""
+    """Return VRAM stats, or None if nothing here can tell."""
     # NVIDIA
     try:
         out = subprocess.check_output(
@@ -39,6 +57,9 @@ def get_gpu_memory() -> GpuMemory | None:
             )
     except Exception:
         pass
+
+    if card := _from_amd_driver():
+        return card
 
     # AMD via rocm-smi
     try:
@@ -67,10 +88,3 @@ def get_gpu_memory() -> GpuMemory | None:
 
     return None
 
-
-def is_vram_exhausted(threshold_mb: int = 256) -> bool:
-    """Return True if free VRAM is below *threshold_mb* MiB."""
-    info = get_gpu_memory()
-    if info is None:
-        return False
-    return info.free_mb < threshold_mb

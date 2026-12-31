@@ -67,6 +67,7 @@ from mural.core import options
 from mural.core.playlist import PlaylistStore
 from mural.core.monitor_manager import MonitorManager
 from mural.core.profiles import ProfileStore
+from mural.utils.gpu_monitor import get_gpu_memory
 from mural.detection import detect, DetectionResult
 
 logger = logging.getLogger(__name__)
@@ -348,6 +349,8 @@ class MuralCoreService(IMuralCore):
         self._pause_reasons: set[str] = set()  # {"battery", "app"}
         self._battery_on: bool | None = None   # last known battery state
         self._app_pause_name: str = ""         # app name causing pause
+        self._vram_at_stop = 0                 # MiB free when the wallpapers had to stop for others
+        self._vram_freed: int | None = None    # MiB that stopping them gave back, once known
         self._battery_timer_id: int | None = None
         self._app_timer_id: int | None = None
 
@@ -697,7 +700,6 @@ class MuralCoreService(IMuralCore):
 
     def GetGpuMemory(self) -> str:  # type: ignore[override]
         try:
-            from mural.utils.gpu_monitor import get_gpu_memory
             info = get_gpu_memory()
             if info is None:
                 return "{}"
@@ -1507,27 +1509,22 @@ class MuralCoreService(IMuralCore):
         return True
 
     def _check_vram_pause(self) -> None:
-        """Add/remove 'vram' from _pause_reasons based on free VRAM and config."""
+        """Stop the wallpapers while graphics memory is low, if that is wanted."""
         if not bool(_cfg.get("pause_on_vram_exhausted", False)):
-            if "vram" in self._pause_reasons:
-                self._pause_reasons.discard("vram")
+            self._set_pause("vram", False, "stop")
             return
-        threshold_mb = int(_cfg.get("vram_threshold_mb", 256))
-        try:
-            from mural.utils.gpu_monitor import is_vram_exhausted
-            exhausted = is_vram_exhausted(threshold_mb)
-        except Exception:
+        memory = get_gpu_memory()
+        if memory is None:
             return
-        if exhausted and "vram" not in self._pause_reasons:
-            self._pause_reasons.add("vram")
-            if self._runner and self._runner.is_running():
-                self._runner.stop()
-            logger.info("VRAM low (<=%d MiB free) — paused lwe", threshold_mb)
-        elif not exhausted and "vram" in self._pause_reasons:
-            self._pause_reasons.discard("vram")
-            if not self._pause_reasons:
-                self._apply_all()
-            logger.info("VRAM available — resumed lwe")
+        needed = int(_cfg.get("vram_threshold_mb", 256))
+        if "vram" not in self._pause_reasons:
+            self._vram_at_stop, self._vram_freed = memory.free_mb, None
+            self._set_pause("vram", memory.free_mb < needed, "stop")
+            return
+        if self._vram_freed is None:
+            self._vram_freed = max(0, memory.free_mb - self._vram_at_stop)
+        # Without counting what the wallpapers gave back, or they would come and go forever.
+        self._set_pause("vram", memory.free_mb - self._vram_freed < needed, "stop")
 
     def _on_app_rule_tick(self) -> bool:
         self._check_app_rule_pause()

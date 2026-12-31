@@ -31,6 +31,8 @@ All notable changes to Mural are documented here.
 - Fixed: OpenRGB lights and Hyprland borders never changed, and Mural didn't say so.
 - Fixed: colours didn't follow wallpapers changed by a playlist, profile or activity, and Waybar only followed the
   Export button.
+- "Pause when graphics memory runs low" works with AMD cards. The wallpapers no longer come and go while a game needs
+  the memory.
 - Favourites: click the star on a wallpaper, and show only those with the button above the library.
 - Choosing which age ratings the library shows. Wallpapers without a rating have their own entry.
 - Opening a wallpaper's page, or the whole Workshop, in Steam, to subscribe or unsubscribe there.
