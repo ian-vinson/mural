@@ -249,7 +249,7 @@ class PositionPreview(QWidget):
     def __init__(self) -> None:
         super().__init__()
         self._pixmap = QPixmap()
-        self._text = "Select a wallpaper"
+        self._text = "No preview"
         self._screen = QSize(1920, 1080)
         self._picture = QSize(1920, 1080)
         self._display = dict(DEFAULTS)

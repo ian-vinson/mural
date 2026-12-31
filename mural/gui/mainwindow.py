@@ -71,6 +71,7 @@ from PySide6.QtWidgets import (
     QScrollArea,
     QSizePolicy,
     QSplitter,
+    QStackedLayout,
     QStackedWidget,
     QStatusBar,
     QSystemTrayIcon,
@@ -87,6 +88,7 @@ from mural.core.monitor_manager import normalize_monitor_name
 from mural.gui import look, monitors, notices
 from mural.gui.fade_overlay import FadeOverlay
 from mural.gui.library_tab import LibraryTab
+from mural.gui.monitor_map import MonitorMap, Showing
 from mural.gui.monitors import MonitorCombo, called
 from mural.gui.monitors_dialog import MonitorsDialog
 from mural.gui.notices import ENGINE_MISSING, EngineNotice
@@ -101,8 +103,9 @@ from mural.gui.window_size import WindowSize
 from mural.gui.workers import Worker
 from mural.utils.properties import resolve
 
+_MAP_MS = 2000
 _PREVIEW_MIN_W = 320
-_PREVIEW_MAX_W = 460
+_PREVIEW_MAX_W = 620
 _WIN_MIN_W     = 1100
 _WIN_MIN_H     = 680
 
@@ -149,6 +152,10 @@ class _PreviewPanel(QWidget):
     # The wallpaper whose saved options changed.
     options_changed: ClassVar[Signal] = Signal(str)
     applied: ClassVar[Signal] = Signal()
+    # Somebody wants the options of this wallpaper, which is on the chosen monitor.
+    wallpaper_wanted: ClassVar[Signal] = Signal(str)
+    # Nothing is selected any more.
+    left_details: ClassVar[Signal] = Signal()
 
     def __init__(
         self,
@@ -172,7 +179,11 @@ class _PreviewPanel(QWidget):
         self.setMaximumWidth(look.grown(_PREVIEW_MAX_W))
         self._build_ui()
         self._refresh_monitor_list()
-        self._show_empty_state()
+        # Only while the map can be seen, see showEvent().
+        self._map_timer = QTimer(self)
+        self._map_timer.setInterval(_MAP_MS)
+        self._map_timer.timeout.connect(self.refresh_map)
+        self.show_map()
 
         self._np_timer = QTimer(self)
         self._np_timer.setInterval(5000)
@@ -186,10 +197,39 @@ class _PreviewPanel(QWidget):
     # Construction
     # ------------------------------------------------------------------
 
-    def _build_ui(self) -> None:
-        layout = QVBoxLayout(self)
+    def _build_map_page(self) -> QWidget:
+        """What is on each monitor, while nothing is selected."""
+        page = QWidget()
+        self._map_layout = layout = QVBoxLayout(page)
         layout.setContentsMargins(12, 12, 12, 12)
         layout.setSpacing(10)
+        title = QLabel("Now Showing")
+        look.text(title, "plain", 14, bold=True)
+        layout.addWidget(title)
+        self._map = MonitorMap()
+        self._map.clicked.connect(self._on_monitor_clicked)
+        layout.addWidget(self._map)
+        self._map_note = QLabel()
+        self._map_note.setWordWrap(True)
+        look.text(self._map_note, "muted", 11)
+        layout.addWidget(self._map_note)
+        layout.addStretch()
+        return page
+
+    def _build_ui(self) -> None:
+        self._pages = QStackedLayout(self)
+        self._pages.addWidget(self._build_map_page())
+        details = QWidget()
+        self._pages.addWidget(details)
+        layout = QVBoxLayout(details)
+        layout.setContentsMargins(12, 12, 12, 12)
+        layout.setSpacing(10)
+
+        self._back_btn = QPushButton("‹ Now Showing")
+        self._back_btn.setToolTip("Show what is on each monitor (Alt+Left)")
+        self._back_btn.setShortcut(QKeySequence("Alt+Left"))
+        self._back_btn.clicked.connect(self.show_map)
+        layout.addWidget(self._back_btn, alignment=Qt.AlignmentFlag.AlignLeft)
 
         # Where the wallpaper is on its monitor
         self._position = PositionPreview()
@@ -220,16 +260,18 @@ class _PreviewPanel(QWidget):
         self._name_label.setWordWrap(True)
         look.text(self._name_label, "plain", 14, bold=True)
         layout.addWidget(self._name_label)
+        # Up here, so that it's seen without scrolling.
+        self._rating_label = _meta_row("Age rating:", "")
+        layout.addWidget(self._rating_label)
 
         self._type_label  = _meta_row("Type:", "")
         self._author_label = _meta_row("Author:", "")
         self._res_label   = _meta_row("Resolution:", "")
         self._size_label  = _meta_row("Size:", "")
-        self._rating_label = _meta_row("Age rating:", "")
         self._tags_label  = _meta_row("Tags:", "")
         self._desc_label  = _meta_row("Description:", "")
         for lbl in (self._type_label, self._author_label,
-                    self._res_label, self._size_label, self._rating_label, self._tags_label,
+                    self._res_label, self._size_label, self._tags_label,
                     self._desc_label):
             meta_layout.addWidget(lbl)
 
@@ -275,6 +317,7 @@ class _PreviewPanel(QWidget):
         layout.addWidget(self._np_widget)
 
         layout.addStretch()
+        self._details_layout = layout
         layout = outer
 
         # Preview button
@@ -344,6 +387,7 @@ class _PreviewPanel(QWidget):
             info: The selected :class:`~mural.gui.wallpaper_card.WallpaperInfo`.
         """
         self._current_info = info
+        self._show_page(1)
         self.stop_preview()
 
         self._position.show_picture(info.thumbnail_path)
@@ -393,8 +437,7 @@ class _PreviewPanel(QWidget):
     def forget(self, path: str) -> None:
         """Show nothing instead of a wallpaper that is gone."""
         if self._current_info is not None and self._current_info.path == path:
-            self._current_info = None
-            self._show_empty_state()
+            self.show_map()
 
     def refresh_rating(self) -> None:
         """Show the age rating of the current wallpaper as it is now."""
@@ -511,21 +554,86 @@ class _PreviewPanel(QWidget):
 
         self._np_widget.show()
 
-    def _show_empty_state(self) -> None:
-        self._position.show_text("Select a wallpaper")
-        self._name_label.setText("")
-        for lbl in (self._type_label, self._author_label,
-                    self._res_label, self._size_label, self._rating_label, self._tags_label,
-                    self._desc_label):
-            lbl.setText("")
-        self._apply_btn.setEnabled(False)
-        self._preview_btn.setEnabled(False)
-        self._download_btn.hide()
-        self._open_btn.hide()
-        self._colors_row.hide()
+    # ------------------------------------------------------------------
+    # The map of the monitors
+    # ------------------------------------------------------------------
+
+    def _show_page(self, page: int) -> None:
+        """0 is the map, 1 the details of a wallpaper. What is playing is on both."""
+        layout = self._details_layout if page else self._map_layout
+        if layout.indexOf(self._np_widget) < 0:
+            layout.insertWidget(layout.count() - 1, self._np_widget)
+        self._pages.setCurrentIndex(page)
+        self._watch_map()
+
+    def show_map(self) -> None:
+        """Show what is on each monitor instead of a wallpaper's details."""
+        had_focus = self.isAncestorOf(QApplication.focusWidget()) if QApplication.focusWidget() else False
+        if self._current_info is not None:
+            self._options.flush()
+        self.stop_preview()
+        self._current_info = None
         self._current_palette = []
-        self._compat_label.hide()
-        self._options.hide()
+        self._show_page(0)
+        self.refresh_map()
+        if had_focus and (tile := self._map.tiles.get(self.selected_monitor())):
+            tile.setFocus(Qt.FocusReason.OtherFocusReason)
+        self.left_details.emit()
+
+    def _watch_map(self) -> None:
+        if self.isVisible() and self._pages.currentIndex() == 0:
+            self._map_timer.start()
+        else:
+            self._map_timer.stop()
+
+    def showEvent(self, event) -> None:  # type: ignore[override]  # noqa: N802
+        super().showEvent(event)
+        self._watch_map()
+        self.refresh_map()
+
+    def hideEvent(self, event) -> None:  # type: ignore[override]  # noqa: N802
+        super().hideEvent(event)
+        self._watch_map()
+
+    def refresh_map(self) -> None:
+        """Ask what is on each monitor, if the map is what can be seen."""
+        if self._pages.currentIndex() != 0:
+            return
+        try:
+            status = _read_status(self._core) if self._core else None
+            showing = _showing(status, self._core) if status is not None else None
+        except Exception:
+            logger.debug("Could not ask what the monitors show", exc_info=True)
+            showing = None
+        if showing is None:
+            # Where they are is known without the helper.
+            self._map.tell({monitor: Showing() for monitor in monitors.layout().monitors})
+            self._map_note.setText("Mural's helper isn't running, so nobody knows what is on the monitors.")
+            return
+        self._map.tell(showing, self.selected_monitor())
+        if set(showing) != set(self._monitor_combo.monitors()):
+            self._refresh_monitor_list()
+        here = self.selected_monitor()
+        if here and not showing.get(here, Showing()).wallpaper:
+            self._map_note.setText(f"Double-click a wallpaper in the library to show it on {called(here)}.")
+        else:
+            self._map_note.setText(
+                "Click a monitor to change the options of its wallpaper, or double-click another wallpaper in the "
+                f"library to show it on {called(here)}." if here else "There are no monitors.")
+
+    def _on_monitor_clicked(self, monitor: str) -> None:
+        """Choose *monitor*, and open the options of what it shows."""
+        self.select_monitor(monitor)
+        self.refresh_map()
+        try:
+            wallpaper = str(self._core.GetCurrentWallpaper(monitor) or "") if self._core else ""
+        except Exception:
+            logger.debug("Could not ask what %s shows", monitor, exc_info=True)
+            return
+        if wallpaper and not Path(wallpaper).exists():
+            self._map_note.setText(f"The wallpaper on {called(monitor)} isn't installed any more.")
+        elif wallpaper:
+            self.wallpaper_wanted.emit(wallpaper)
 
     def stop_preview(self) -> None:
         """Close the preview window, if there is one."""
@@ -953,6 +1061,28 @@ def _fmt_size(size_bytes: int) -> str:
     return f"{size_bytes:.0f} GB"
 
 
+def _showing(status: dict[str, Any], core: Any) -> dict[str, Showing]:
+    """What each monitor shows, from the service's *status*."""
+    said = status.get("shown")
+    if said is None:  # a helper that was started before an update
+        shown = {str(m): {"wallpaper": str(core.GetCurrentWallpaper(m) or "")} for m in core.GetMonitors()}
+    else:
+        shown = json.loads(said)
+    state = (
+        "Stopped" if status.get("stopped_by_user")
+        else "Paused" if status.get("paused")
+        else "" if status.get("running", True)
+        else "Not running"
+    )
+    return {
+        monitor: Showing(
+            now["wallpaper"], now.get("playlist", ""),
+            "" if not now["wallpaper"] else state if now.get("enabled", True) else "Turned off in Settings",
+        )
+        for monitor, now in shown.items()
+    }
+
+
 # ---------------------------------------------------------------------------
 # Main window
 # ---------------------------------------------------------------------------
@@ -1176,6 +1306,8 @@ class MainWindow(QMainWindow):
         self._library_tab.ratings_changed.connect(self._preview.refresh_rating)
         self._library_tab.thumbnail_changed.connect(self._preview.show_new_picture)
         self._library_tab.wallpaper_gone.connect(self._preview.forget)
+        self._preview.wallpaper_wanted.connect(self._on_wallpaper_wanted)
+        self._preview.left_details.connect(self._library_tab.select_nothing)
         self._library_tab.is_fullscreen = self._something_is_fullscreen
         self._library_tab.thumbnails.progress.connect(self._settings_tab.show_thumbnail_progress)
         self._settings_tab.thumbnails_requested.connect(self._make_missing_thumbnails)
@@ -1201,6 +1333,12 @@ class MainWindow(QMainWindow):
         from PySide6.QtGui import QShortcut
         dev_shortcut = QShortcut(QKeySequence("Ctrl+Shift+D"), self)
         dev_shortcut.activated.connect(self._on_toggle_dev_mode)
+
+    def _on_wallpaper_wanted(self, path: str) -> None:
+        """Show the options of a wallpaper that was clicked on the map."""
+        info = self._library_tab.select(path)
+        if info is not None:
+            self._preview.show_wallpaper(info)
 
     def _something_is_fullscreen(self) -> bool:
         return self._core is not None and bool(_read_status(self._core).get("fullscreen", False))
@@ -1283,6 +1421,7 @@ class MainWindow(QMainWindow):
                     self._preview.say_not_applied(info.path)
                     return
                 QTimer.singleShot(2500, self._update_status_bar)
+                self._preview.refresh_map()
                 self.statusBar().showMessage(
                     f"Applied '{info.name}' to {called(monitor)}", 4000
                 )
@@ -1505,6 +1644,7 @@ class MainWindow(QMainWindow):
                 self.pause_action.setEnabled(True)
                 self.pause_action.setChecked(bool(status.get("paused_by_user", False)))
                 self._show_status(status)
+                self._preview.refresh_map()
             except Exception:
                 logger.debug("Could not read the service's status", exc_info=True)
 

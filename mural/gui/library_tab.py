@@ -1238,6 +1238,25 @@ class LibraryTab(QWidget):
         self._show_marks()
         self.wallpaper_selected.emit(info)
 
+    def select(self, path: str) -> WallpaperInfo | None:
+        """Mark the wallpaper at *path*, if it can be seen here. Returns what is known about it."""
+        key = wallpaper_key(path)
+        info = self._known.get(path) or next((i for i in self._all_infos if wallpaper_key(i.path) == key), None)
+        if info is None:  # not from a folder of the library
+            info = _classify_directory(Path(path)) if Path(path).is_dir() else _classify_file(Path(path))
+            if info is not None:
+                self._rate(info)
+        else:
+            self._marked, self._chosen = {info.path} & set(self._path_to_card), info.path
+            self._see(info)
+            self._show_marks()
+        return info
+
+    def select_nothing(self) -> None:
+        self._marked, self._chosen = set(), ""
+        self._show_marks()
+        self._update_status()
+
     def _see(self, info: WallpaperInfo) -> None:
         """*info* isn't new any more."""
         if info.is_new:

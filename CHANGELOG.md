@@ -47,6 +47,8 @@ All notable changes to Mural are documented here.
 - Fixed: refreshing the library built all of it again and lost the place and the selection.
 - The window opens large enough for six wallpapers in a row, but never larger than the screen, and remembers its size.
 - Next to a monitor's name stands where it is: Top, Bottom, Left, Right or a combination, wherever you choose one.
+- While nothing is selected, a map of the monitors shows what is on each one, with its playlist and whether it's paused
+  or stopped. Click a monitor for the options of its wallpaper; "Now Showing" or Alt+Left leads back.
 - Fixed: Mural could crash when clicking quickly from one wallpaper to the next.
 - Fixed: playlists, automation, the schedule and KDE Activities showed wallpapers whose age rating is hidden.
 - Moving between wallpapers with the arrow keys; Enter shows one, Space selects it.

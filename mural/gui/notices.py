@@ -94,7 +94,7 @@ class HiddenNews(QFrame):
         said = []
         if by_rating:
             said.append(f"{_new(by_rating)} hidden by age rating ({', '.join(ratings)}). "
-                        "The Ratings button can show them.")
+                        f"The Ratings button can show {'it' if by_rating == 1 else 'them'}.")
         if by_filter:
             said.append(f"{_new(by_filter)} hidden by the search or a filter.")
         self.text.setText(" ".join(said))

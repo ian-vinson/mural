@@ -9,12 +9,12 @@ from __future__ import annotations
 
 import json
 import os
+import time
 
 import pytest
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
-from PySide6.QtTest import QTest  # noqa: E402
 from PySide6.QtWidgets import QApplication  # noqa: E402
 
 from mural.backend import steam  # noqa: E402
@@ -140,7 +140,8 @@ def _scanned(tab):
     for _ in range(200):
         if not tab._scanning:
             break
-        QTest.qWait(10)
+        APP.processEvents()
+        time.sleep(0.01)  # QTest.qWait hardly lets threads run Python
     return sorted(card.info.name for card in tab._visible_cards)
 
 

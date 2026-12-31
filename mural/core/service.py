@@ -775,10 +775,28 @@ class MuralCoreService(IMuralCore):
             "engine": GLib.Variant("s", json.dumps(engine)),
             "problem": GLib.Variant("s", self._runner.problem if self._runner else ""),
             "monitors": GLib.Variant("as", self.GetMonitors()),
+            "shown": GLib.Variant("s", json.dumps(self._on_each_monitor())),
             "desktop": GLib.Variant("s", self._detection.desktop),
             "session": GLib.Variant("s", self._detection.session),
             "version": GLib.Variant("s", self.VERSION),
         }
+
+    def _on_each_monitor(self) -> dict[str, dict[str, Any]]:
+        """What the window's map of the monitors says about each one."""
+        primary = self._monitor_manager.primary_monitor()
+        span = bool(_cfg.get("screen_span", False)) and primary is not None
+        shown: dict[str, dict[str, Any]] = {}
+        for monitor in self.GetMonitors():
+            assignment = self._monitor_manager.get_assignment(primary.name if span else monitor)
+            path = assignment.wallpaper if assignment else ""
+            playlist = self._playlists.find_monitor_owner(primary.name if span else monitor)
+            # A rule or activity can show something else for a while.
+            shown[monitor] = {
+                "wallpaper": path,
+                "playlist": playlist.name if playlist and path in playlist.wallpaper_paths else "",
+                "enabled": bool(assignment is None or assignment.enabled),
+            }
+        return shown
 
     def ApplySettings(self) -> None:  # type: ignore[override]
         _cfg.load()

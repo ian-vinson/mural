@@ -329,7 +329,7 @@ def test_hidden_news_are_told(steam_folder):
     _install(steam_folder, 2, contentrating="Mature")
     _until(lambda: tab._news.isVisible())
     assert tab._news.text.text() == (
-        "1 new wallpaper is hidden by age rating (Mature). The Ratings button can show them.")
+        "1 new wallpaper is hidden by age rating (Mature). The Ratings button can show it.")
     assert not tab._news.show_button.isVisible()
     _install(steam_folder, 3)
     _until(lambda: "search" in tab._news.text.text())
