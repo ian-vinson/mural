@@ -15,6 +15,7 @@ import pytest
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 from PySide6.QtWidgets import QApplication  # noqa: E402
+from shiboken6 import isValid  # noqa: E402
 
 from mural.core import creations, history, ratings, smart, used  # noqa: E402
 from mural.gui import arrivals, options_panel, window_size  # noqa: E402
@@ -45,6 +46,28 @@ def _no_questions_to_steam(monkeypatch, tmp_path_factory):
 
     monkeypatch.setattr(ratings, "ask_steam", _offline)
     monkeypatch.setattr(ratings, "STEAM_FILE", tmp_path_factory.mktemp("steam") / "steam-ratings.json")
+
+
+@pytest.fixture(autouse=True)
+def _no_scans_in_later_tests(monkeypatch):
+    """A library that somebody still holds would look into the folders of the next test, and write its notes."""
+    from mural.gui.library_tab import LibraryTab
+
+    made, init = [], LibraryTab.__init__
+
+    def _init(self, *args, **kwargs):
+        init(self, *args, **kwargs)
+        made.append(self)
+
+    monkeypatch.setattr(LibraryTab, "__init__", _init)
+    yield
+    for tab in made:
+        if isValid(tab):
+            tab._watch.blockSignals(True)
+            end = time.monotonic() + 5
+            while tab._scanning and time.monotonic() < end:
+                APP.processEvents()
+                time.sleep(0.005)
 
 
 @pytest.fixture
