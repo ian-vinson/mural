@@ -554,7 +554,7 @@ class Suggestions(QWidget):
             self._grid.addWidget(offer, at // across, at % across, Qt.AlignmentFlag.AlignTop)
         for column in range(8):
             self._grid.setColumnStretch(column, 1 if column < across else 0)
-        self._grid.setRowStretch(len(self.offers), 1)
+        self._grid.setRowStretch(smart.SUGGESTIONS, 1)  # below all of them
 
     def resizeEvent(self, event: Any) -> None:  # noqa: N802
         super().resizeEvent(event)
