@@ -51,7 +51,7 @@ ExecStartPre=/usr/bin/systemctl --user import-environment WAYLAND_DISPLAY DISPLA
 ExecStart=%h/.local/bin/mural-core
 
 # -----------------------------------------------------------------------
-# D-Bus session bus (hard problem #4 from DEVGUIDE)
+# D-Bus session bus
 #
 # systemd user services do not automatically inherit DBUS_SESSION_BUS_ADDRESS
 # from the graphical session.  Set it explicitly using the numeric UID

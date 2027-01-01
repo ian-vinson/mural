@@ -119,6 +119,9 @@ All notable changes to Mural are documented here.
 - `mural-cli resume` didn't undo a pause made in the window, and the window didn't undo `mural-cli pause`.
 - `install.sh` left out `mural-cli`, which the keyboard shortcuts need.
 - Web wallpapers lost what they had stored when Mural's service stopped, for example at logout.
+- The same at logout on systems that end D-Bus first.
+- After a crash, web wallpapers left a folder of about 6 MB in `/tmp`. The next start removes it now. This needs Mural's
+  own engine.
 - "Next" showed the same wallpaper again every other time, because Steam's folder was listed twice.
 - Folders added to the library were forgotten when Mural was closed.
 - Closing Mural while it waited for a server ended it with a crash.

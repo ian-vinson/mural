@@ -6,7 +6,7 @@
 
 """GNOME Shell adapter — stub / planned implementation.
 
-GNOME has no public API for animated wallpapers (see DEVGUIDE — PHASE 5).
+GNOME has no public API for animated wallpapers.
 This adapter logs a clear explanation and falls back to NullAdapter
 behaviour until a GNOME Shell extension approach is implemented.
 
@@ -31,8 +31,7 @@ logger = logging.getLogger(__name__)
 
 _NOT_IMPLEMENTED_MSG = (
     "GNOME Shell does not provide a public API for animated wallpapers. "
-    "Mural's GNOME adapter is planned but not yet implemented. "
-    "See DEVGUIDE — PHASE 5 for the planned approach."
+    "Mural's GNOME adapter is planned but not yet implemented."
 )
 
 

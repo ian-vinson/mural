@@ -1,603 +1,517 @@
 MURAL - DEVGUIDE.txt
 ====================
-Developer Guide — Mural v0.2.0 Architecture Reference
+Developer guide for Mural 0.2.0. Last updated: 2027-01-01.
 
-This document covers the full technical architecture, module layout,
-key design decisions, and known hard problems. Written for a developer
-picking this up with Claude Code or working independently.
+Checked against Mural aeec82a and engine 27a4d2e on branch phase3-end.
+Read README.md first for what Mural is.
 
-Read README.md first for product context.
+Contents
+   1. The parts
+   2. Repository layout
+   3. The service and D-Bus
+   4. The engine and its socket
+   5. What happens when a wallpaper changes
+   6. Pausing
+   7. Options and files
+   8. Plasma
+   9. Matching other programs
+  10. Development setup
+  11. Tests
+  12. Adding a feature
+  13. Problems already solved, and traps
+  14. Logs and crashes
+  15. Packaging
+  16. Rules for contributions
+  17. Links
 
 ---
 
-TECHNOLOGY DECISIONS
+1. THE PARTS
+------------
+
+  Window     Python 3.11+ / PySide6. A thin client. Closing it changes nothing.
+  Service    mural-core, a systemd user service. Owns wallpapers, playlists,
+             rules and pausing. D-Bus name: com.mural.Core
+  CLI        mural-cli, talks to the service over D-Bus.
+  Engine     C++/OpenGL, a separate program in its own repository:
+             github.com/ian-vinson/linux-wallpaperengine, our fork of
+             Almamu/linux-wallpaperengine.
+
+  Window / CLI  --D-Bus-->  service  --Unix socket-->  engine
+
+Mural still works with another linux-wallpaperengine, but with fewer
+features. mural/backend/features.py asks the engine what it can do
+(--capabilities, or --help for other engines) and leaves out the rest.
+
+---
+
+2. REPOSITORY LAYOUT
 --------------------
-
-GUI Framework:     Python 3.11+ / PySide6
-                   Chosen for development speed, Claude Code compatibility,
-                   and existing reference GUIs in the lwe ecosystem.
-
-Rendering Backend: linux-wallpaperengine (C++, GPL v3)
-                   Used as a managed subprocess. Not rewritten.
-                   https://github.com/Almamu/linux-wallpaperengine
-
-Session Service:   Python process running as systemd user service
-                   Manages wallpaper lifecycle independently of GUI.
-                   Exposes D-Bus interface: org.mural.Core
-
-IPC:               D-Bus (dasbus library)
-                   GUI is a thin client. Service runs headlessly.
-                   All wallpaper control goes through D-Bus methods.
-
-DE Integration:    KDE Plasma 6 wallpaper plugin (QML)
-                   Installed to ~/.local/share/plasma/wallpapers/
-                   Other DEs via lwe's --screen-root (Wayland layer-shell)
-
-Theming:           pywal (optional) + matugen (optional)
-                   Palette extracted via Pillow, exported to
-                   ~/.cache/mural/current_palette.json
-
-RGB Sync:          OpenRGB SDK protocol v3 (TCP, port 6742)
-                   Minimal socket client in mural/utils/openrgb.py
-
-Packaging (v1):    AUR (PKGBUILD) — mural-git
-Packaging (v2):    Flatpak via io.qt.PySide.BaseApp
-
-License:           GPL v3 (application), MIT (Community API)
-
----
-
-REPOSITORY STRUCTURE (current)
---------------------------------
 
 mural/
-├── README.md                   # User-facing readme
-├── DEVGUIDE.txt                # This file
-├── CHANGELOG.md                # Version history
-├── LICENSE                     # GPL v3
-├── pyproject.toml              # Python packaging (hatchling)
-├── requirements.txt            # Production Python deps
-├── requirements-dev.txt        # Dev deps (pytest, black, ruff, mypy)
-├── install.sh                  # Manual install script (creates venv)
-├── PKGBUILD                    # AUR package definition
-├── .SRCINFO                    # AUR metadata (generated from PKGBUILD)
-│
-├── mural/                      # Main Python package
-│   ├── __init__.py             # __version__ = "0.2.0"
-│   ├── main.py                 # Entry point: launches GUI + service
-│   ├── cli.py                  # mural-cli entry point
-│   ├── config.py               # ~/.config/mural/config.json management
-│   ├── detection.py            # DE/compositor auto-detection
-│   │
-│   ├── gui/
-│   │   ├── mainwindow.py       # MainWindow + _PreviewPanel
-│   │   ├── library_tab.py      # Library browser + _CardGrid
-│   │   ├── platform_tab.py     # Browser for the Community, switched off until there is a service
-│   │   ├── community_tab.py    # Community tab: "isn't open yet"
-│   │   ├── create_tab.py       # Create tab: the list of own wallpapers, import and export
-│   │   ├── creation_editor.py  # The page to make one
-│   │   ├── playlist_tab.py     # Playlist editor
-│   │   ├── settings_tab.py     # Settings UI (all sections)
-│   │   ├── wallpaper_card.py   # WallpaperCard widget + WallpaperInfo dataclass
-│   │   └── fade_overlay.py     # Fullscreen fade widget for transitions
-│   │
-│   ├── core/
-│   │   ├── service.py          # D-Bus service (IMuralCore + MuralCoreService)
-│   │   ├── monitor_manager.py  # Monitor detection + assignment storage
-│   │   ├── creations.py        # Saves, copies, exports and imports own wallpapers
-│   │   ├── playlist.py         # Playlist + PlaylistStore
-│   │   └── profiles.py         # MonitorProfile + ProfileStore
-│   │
-│   ├── backend/
-│   │   ├── runner.py           # BackendRunner: lwe subprocess lifecycle
-│   │   └── discovery.py        # Find lwe binary + Wallpaper Engine assets
-│   │
-│   ├── utils/
-│   │   ├── palette.py          # extract_palette(), apply_pywal()
-│   │   ├── properties.py       # Parse project.json properties, load/save overrides
-│   │   ├── creation.py         # The format of own wallpapers (mural.json), see docs/CREATIONS.md
-│   │   ├── colours.py          # The engine's colour rules, for previews
-│   │   ├── thumbnail_gen.py    # lwe --screenshot thumbnail generation
-│   │   ├── openrgb.py          # OpenRGB SDK TCP client
-│   │   ├── mpris.py            # MPRIS2 D-Bus media query
-│   │   ├── hyprland.py         # Hyprland IPC Unix socket client
-│   │   ├── matugen.py          # matugen CLI wrapper (not connected yet)
-│   │   └── gpu_monitor.py      # nvidia-smi / rocm-smi VRAM polling
-│   │
-│   └── waybar/
-│       ├── mural-waybar.py     # Waybar custom module script
-│       ├── mural-waybar.css    # Waybar CSS for the module
-│       └── README.md           # Waybar setup instructions
-│
-├── plasma-plugin/              # KDE Plasma 6 wallpaper plugin
-│   ├── metadata.json
-│   └── contents/ui/main.qml
-│
-├── systemd/
-│   └── mural-core.service      # systemd user unit
-│
-├── platform/                   # Mural Community server (FastAPI)
-│   ├── main.py
-│   ├── models.py
-│   ├── routes/
-│   └── storage.py
-│
-└── tests/
-    ├── test_detection.py
-    └── test_backend.py
+  main.py, cli.py           Entry points for the window and mural-cli
+  config.py, detection.py   Settings file; desktop and session detection
+
+  adapters/                 What differs between desktops
+    plasma.py               KDE Plasma 6
+    plasma_desktop.py       Wallpaper behind the desktop icons (Wayland)
+    plasma_windows.py       Fullscreen, maximized and focused windows
+    kwin.py                 Small scripts run inside KWin
+    wlr.py, x11.py          wlroots and X11. Little tested
+    gnome.py                Placeholder
+
+  backend/                  Everything about the engine
+    runner.py               Starts, stops, replaces and restarts it
+    control.py              Client for its control socket
+    features.py             What this engine can do
+    discovery.py            Finds the engine and Wallpaper Engine's files
+    steam.py                Steam's folders on every drive
+    quality.py              Quality settings and profiles
+    transitions.py          How one wallpaper follows another
+
+  core/                     What the service knows and decides
+    service.py              The D-Bus service
+    monitor_manager.py      Monitors and what each one shows
+    options.py              Options by wallpaper and monitor
+    playlist.py, smart.py   Playlists; smart ones and their suggestions
+    themes.txt              Word lists for smart playlists
+    automation.py           Rules
+    pausing.py              Reasons for a pause, in words
+    library.py, ratings.py  Favourites and folders; age ratings
+    history.py, used.py     Previous wallpapers; when each was last used
+    profiles.py, backup.py  Monitor profiles; backup and restore
+    creations.py            Wallpapers made with Mural
+    theming.py              Passes colours to other programs
+    login_screen.py         Login screen background
+    shortcuts.py            Shortcuts inside wallpapers
+    wallpapers.py           The list for next and random
+
+  gui/                      The window
+    mainwindow.py           Window, menus, tray and the right side
+    library_tab.py, wallpaper_card.py, thumbnails.py, library_watch.py
+    options_panel.py, placed.py, presets.py, preview_run.py
+    create_tab.py, creation_editor.py
+    playlist_tab.py, smart_playlist.py, automation.py
+    settings_tab.py, settings_pages.py, backup_box.py
+    community_tab.py        Shown now. Makes no connections
+    platform_tab.py         The older online page, for later
+    monitor_map.py, monitors.py, welcome.py, notices.py
+    look.py                 Colours and sizes that follow the desktop
+
+  utils/                    Helpers without state
+    properties.py, conditions.py   The author's options in project.json
+    creation.py                    The .mural format
+    placement.py                   Where a picture lands on its monitor
+    thumbnail_gen.py, real_picture.py
+    palette.py, matugen.py, hyprland.py, openrgb.py, mpris.py
+    gpu_monitor.py, workshop.py
+
+  waybar/, hotkeys/, icons/
+
+  Small helpers aren't listed. Each file says at its top what it does.
+
+plasma-plugin/              Plasma wallpaper plugin (QML), com.mural.wallpaper
+systemd/mural-core.service  The user service
+platform/                   Community server (FastAPI, MIT). Not running
+scripts/                    Tests, icons, desktop files, AppImage
+docs/CREATIONS.md           The .mural format
+docs/origin/README.md       Where features came from
+tests/
 
 ---
 
-CORE ARCHITECTURE
------------------
+3. THE SERVICE AND D-BUS
+------------------------
 
-D-BUS INTERFACE (org.mural.Core at /org/mural/Core)
+  Name    com.mural.Core
+  Path    /com/mural/Core
+  Class   MuralCoreService in mural/core/service.py
 
-The service exposes these method groups:
+Two more names only tell the Plasma plugin something while they exist:
+com.mural.Engine (the engine draws) and com.mural.HiddenIcons.
 
-  Wallpaper control:
-    SetWallpaper(monitor, path, scaling) -> bool
-    GetCurrentWallpaper(monitor) -> str
-    GetMonitors() -> str (JSON)
-    GetStatus() -> str
+Look at it while it runs:
+  busctl --user introspect com.mural.Core /com/mural/Core
+  mural-cli status
 
-  Settings:
-    ApplySettings(json_str) -> bool
-    GetSettings() -> str
+Open decision before the first release: the name uses a web address the
+project may not own. Flatpak already uses io.github.ian_vinson.Mural.
 
-  Playlists:
-    CreatePlaylist(name) -> str (id)
-    DeletePlaylist(id) -> bool
-    GetPlaylists() -> str (JSON)
-    AddToPlaylist(id, path) -> bool
-    RemoveFromPlaylist(id, index) -> bool
-    ReorderPlaylist(id, from, to) -> bool
-    AssignPlaylistToMonitor(id, monitor) -> bool
-    SetPlaylistShuffle(id, shuffle) -> bool
-    GetPlaylistStatus() -> str
+Methods, by subject
+  Showing     SetWallpaper, SetWallpaperOn, ApplyOptions, CopyMonitor,
+              SwapMonitors, GetCurrentWallpaper, NextWallpaper,
+              RandomWallpaper, PreviousWallpaper, GetPictureSize, MovePointer
+  Monitors    GetMonitors, DetectMonitors
+  Running     SetEnabled, TogglePause, SetStopped, SetMuted, SetIconsHidden,
+              GetStatus
+  Settings    ApplySettings, RestoreBackup
+  Playlists   GetPlaylists, GetPlaylistStatus, CreatePlaylist, DeletePlaylist,
+              SetPlaylistName, AddToPlaylist, AddAllToPlaylist,
+              RemoveFromPlaylist, ReorderPlaylist, AssignPlaylistToMonitor,
+              UnassignPlaylistFromMonitor, SetPlaylistShuffle,
+              SetPlaylistInterval, SetPlaylistTransition, SetItemDuration
+  Smart       UpdateSmartPlaylist, SetPlaylistJoins, JoinNewWallpapers
+  Rules       GetRules, SetRules, GetActiveRules, GetAppRuleStatus,
+              GetScheduleStatus, GetActivities
+  Profiles    GetProfiles, SaveProfile, LoadProfile, DeleteProfile,
+              RenameProfile
+  System      GetPowerStatus, GetGpuMemory, GetNowPlaying, GetThemeStatus
 
-  Profiles:
-    SaveProfile(name) -> str (id)
-    LoadProfile(id) -> bool
-    GetProfiles() -> str (JSON)
-    DeleteProfile(id) -> bool
-
-  System state:
-    GetNowPlaying() -> str (JSON)
-    GetGpuMemory() -> str (JSON)
-    GetPowerStatus() -> str
-    GetAppRuleStatus() -> str
-    GetScheduleStatus() -> str
-    GetActivities() -> str (JSON)
-    CaptureSddmScreenshot() -> bool
-    TogglePause() -> bool
-
-BACKENDRUNNER (mural/backend/runner.py)
-
-  Key design: one lwe process manages ALL monitors simultaneously.
-  lwe accepts multiple --screen-root/--bg pairs in a single invocation.
-  This is what keeps multi-monitor sync perfect — same process, same frame.
-
-  Transition modes:
-    sequential (KDE default): kill old → 300ms sleep → start new
-    overlap (Hyprland): start new → 600ms wait → SIGTERM old → 100ms sleep
-    auto: detects KDE via XDG_CURRENT_DESKTOP, uses sequential on KDE
-
-  Command building (_build_command):
-    1. Base: lwe binary + --assets-dir
-    2. Per-monitor: --scaling X --screen-root Y --bg Z (for each monitor)
-    3. Global flags: --fps, --silent, --volume, --no-fullscreen-pause, etc.
-    4. Per-wallpaper overrides from wallpaper_properties.json:
-       --set-property key=value (speed/rate, flip, custom props)
-    5. Extra props from runner._extra_props dict
-
-  Crash recovery:
-    _monitor_process() thread watches lwe returncode
-    On unexpected exit: exponential backoff (1s, 2s, 4s, 8s, 16s)
-    On intentional stop (_intentional_stop=True): no restart
-    After 5 crashes: gives up, logs error
-
-PAUSE REASON SYSTEM (mural/core/service.py)
-
-  self._pause_reasons: set[str]
-  
-  Possible reasons:
-    "battery"     — psutil reports on battery + pause_on_battery=True
-    "app:name"    — process in pause_app_list is running
-    "focus"       — on_app_focused=pause/stop and KWin reports non-Mural focus
-    "maximize"    — on_app_maximized=pause/stop and window fills screen
-    "vram"        — free VRAM < vram_threshold_mb
-    "sleep"       — PrepareForSleep signal received
-    "manual"      — TogglePause() called by user/CLI
-
-  lwe only runs when pause_reasons is empty.
-  Resume only happens when ALL pause reasons are cleared.
-
-WALLPAPER PROPERTIES (mural/utils/properties.py)
-
-  Each wallpaper's project.json contains a general.properties dict.
-  Properties have types: bool, slider, color, combolist, text.
-  
-  User overrides stored in:
-    ~/.config/mural/wallpaper_properties.json
-    {
-      "/path/to/wallpaper": {
-        "speed": "0.5",
-        "scaling": "fill",
-        "flip_h": "1",
-        "loop_mode": "no_loop",
-        "rain": "0",
-        "bloom": "1"
-      }
-    }
-  
-  Passed to lwe as: --set-property key=value
-  Speed/rate is a common scene property controlling animation speed.
-
-COLOR PALETTE (mural/utils/palette.py)
-
-  extract_palette(image_path, n=6) -> list[str]
-    Uses Pillow quantize (FASTOCTREE method) on a 150x150 thumbnail.
-    Returns HEX strings: ["#1a1a2e", "#2d1b5e", ...]
-  
-  apply_pywal(image_path) -> bool
-    Runs: wal --backend wal -i {path} -n
-    -n = don't set wallpaper (Mural handles that)
-  
-  apply_matugen(image_path) -> bool
-    Runs: matugen image {path}
-  
-  Exported to: ~/.cache/mural/current_palette.json
-    {"colors": [...], "wallpaper": "...", "name": "..."}
-
-LINUX INTEGRATIONS
-
-  pywal (mural/utils/palette.py):
-    Triggered in SetWallpaper() after lwe starts.
-    Source: "primary" = only on primary monitor change.
-    Source: "last" = on any monitor change.
-
-  matugen (mural/utils/matugen.py):
-    Same trigger pattern as pywal.
-    Runs: matugen image {preview_path}
-
-  Hyprland IPC (mural/utils/hyprland.py):
-    Unix socket: $XDG_RUNTIME_DIR/hypr/$HYPRLAND_INSTANCE_SIGNATURE/.socket.sock
-    Sends: keyword general:col.active_border rgba(rrggbbff)
-    Only active when HYPRLAND_INSTANCE_SIGNATURE is set.
-
-  OpenRGB (mural/utils/openrgb.py):
-    TCP to localhost:6742 (OpenRGB SDK Server).
-    Sends NET_PACKET_ID_SET_ALL_LEDS with dominant palette color.
-    Only active when OpenRGB is running.
-
-  MPRIS (mural/utils/mpris.py):
-    Queries org.mpris.MediaPlayer2.* on session D-Bus.
-    Polled every 5s in service, exposed via GetNowPlaying().
-    Shown in preview panel below color swatches.
-
-  SDDM (service.py):
-    Subscribes to org.freedesktop.ScreenSaver::ActiveChanged.
-    On lock: runs lwe --screenshot → ~/.local/share/mural/sddm_lock.jpg
-    Detects SDDM theme background path from /etc/sddm.conf.
-    Uses pkexec cp to update (polkit dialog for privilege).
-
-  GPU monitor (mural/utils/gpu_monitor.py):
-    nvidia-smi --query-gpu=memory.total,memory.used,memory.free
-    or rocm-smi --showmeminfo vram --json
-    Polled every 60s, pauses lwe if free < vram_threshold_mb.
-
-WAYBAR MODULE (mural/waybar/mural-waybar.py)
-
-  Standalone Python script, no Mural imports needed.
-  Reads ~/.cache/mural/current_palette.json (written on every wallpaper change).
-  Outputs Waybar JSON: text (dot + name), tooltip (all swatches + path).
-  Install path: ~/.local/share/mural/waybar/mural-waybar.py
-
-MURAL CLI (mural/cli.py)
-
-  Connects to running mural-core service via D-Bus.
-  Exit code 0 on success, 1 if service not running.
-  
-  Key commands:
-    mural-cli set <path> [--monitor X] [--scaling Y]
-    mural-cli toggle                    # pause/resume
-    mural-cli next / random             # playlist / random from library
-    mural-cli palette [--format hex]    # print current colors
-    mural-cli profile save/load/list    # monitor profiles
-    mural-cli hyprland-sync             # manual Hyprland color push
-    mural-cli openrgb-sync              # manual OpenRGB color push
-
-  Installed as console_script entry point via pyproject.toml.
-  Useful in Hyprland bind= rules and shell scripts.
+ApplySettings takes no arguments: the window writes settings.json first, and
+the service reads it again. The exact signatures are in IMuralCore.
 
 ---
 
-KNOWN HARD PROBLEMS
+4. THE ENGINE AND ITS SOCKET
+----------------------------
+
+One engine process draws every monitor. Mural starts it with
+--control-socket and sends one JSON object per line.
+
+  status            What is shown, and whether a first picture was drawn
+  set-wallpaper     Another wallpaper, with options and a transition
+  set-properties    The author's options
+  set-display       Position, zoom, flip, speed, volume and colours
+  set-playback      Pause, volume, mute and frame rate
+  pointer           Mouse position, for wallpapers behind the icons
+  subscribe         Events: monitors changed, a shortcut was clicked
+
+The full description is docs/CONTROL_SOCKET.md in the engine repository.
+Quality settings are in docs/rendering/QUALITY.md there. They only count
+when the engine starts.
+
+The socket opens only after everything has loaded. Nothing can be told to an
+engine before that. runner.py waits as long as needed, compares what the
+engine was told with what is wanted now, and sends the difference.
+
+Finding the engine (discovery.py), in this order:
+  1. The one chosen in Settings > Advanced
+  2. MURAL_LWE_BINARY
+  3. The one the service uses
+  4. linux-wallpaperengine on the PATH
+  5. /usr/bin, /usr/local/bin, /opt/linux-wallpaperengine and its bin/
+
+MURAL_ASSETS_PATH overrides where Wallpaper Engine's files are looked for.
+
+---
+
+5. WHAT HAPPENS WHEN A WALLPAPER CHANGES
+----------------------------------------
+
+Scene, video or picture:
+  set-wallpaper over the socket. The engine loads the new one while the old
+  one stays, then runs the transition. Same process.
+
+To or from a web page:
+  The engine answers restart-required. Mural starts a second engine and
+  keeps the old one on screen until the new one has drawn.
+
+A web page that stays on another monitor meanwhile:
+  The old engine has to end first, because it writes the page's saved data
+  when it ends and the new one reads it when it starts. There is no wallpaper
+  for about 0.5 to 0.7 seconds, or longer next to a heavy scene.
+
+A crash:
+  Restarted after 1, 2, 4, 8 and 16 seconds, and given up after five crashes
+  in a row. A planned stop never counts as one.
+
+Engines without a socket use the older paths: sequential, overlap and the
+black fade. Those settings are on the Advanced page.
+
+---
+
+6. PAUSING
+----------
+
+service.py keeps a set of reasons. Wallpapers run only while it's empty.
+
+  manual, stopped    Chosen by the user
+  fullscreen, maximize, focus   Windows, seen through KWin on Plasma
+  app, rule          A listed app is running; an automation rule
+  battery, vram, sleep
+
+"Pause" keeps the engine and its last picture. "Stop" ends it, which frees
+its memory; stopped, sleep and low graphics memory can do that.
+
+On Plasma the engine can't see other windows, so its own fullscreen check
+never works there. Mural does it with a KWin script. Anything in the engine
+that should wait during a game has to look at the pause, not at that check.
+
+Paused web pages are frozen by the browser, so their timers, video and sound
+stop too.
+
+---
+
+7. OPTIONS AND FILES
 --------------------
 
-1. KWin surface scan lines on wallpaper switch
-   KWin holds the last rendered frame buffer briefly after lwe exits.
-   SOLUTION IMPLEMENTED: Sequential mode on KDE (kill old first, 300ms
-   wait, start new). Fade overlay covers the gap when enabled.
-   Transition mode is user-configurable: Auto / Sequential / Overlap.
+~/.config/mural/          What the user chose
+  settings.json           All settings
+  monitors.json           What each monitor shows
+  wallpaper_options.json  Options by wallpaper and monitor, and presets
+  playlists.json, profiles.json, automation.json
+  library.json            Favourites, folders, ratings, hidden ratings
+  theme-words.json        Own words for smart playlists
+  welcome.json            Whether the guide was seen
 
-2. lwe scene compatibility gaps
-   Some wallpapers use features not yet in lwe:
-   - genericimage4 shader (fixed: use /assets subdir for --assets-dir)
-   - solidlayer.json model type (upstream lwe issue)
-   - Newer particle types, HDR rendering
-   SOLUTION: Capture lwe stderr, display compatibility errors clearly.
-   Mural shows "incompatible wallpaper" rather than silently failing.
+~/.local/share/mural/     What Mural remembers or keeps
+  creations/              Wallpapers made in the Create tab
+  downloads/              For the Community tab, later
+  backups/                Saved before a restore
+  history.json, used.json, arrivals.json, steam-ratings.json
+  window.json, panel.json
+  venv/, waybar/          From install.sh
 
-3. Global rendering quality settings (anti-aliasing, shadows, etc.)
-   WE exposes these as application-level renderer settings.
-   lwe has NO command-line flags for AA, shadow quality, reflections.
-   SOLUTION: Not implemented. Requires upstream lwe C++ changes.
-   Workaround: --disable-particles, --fps cap, per-wallpaper property overrides.
+/tmp/linux-wallpaperengine-UID/   The browser's files, one folder for each
+                          engine with a web page. Removed when it ends, or by
+                          the next start after a crash
 
-4. Steam symlink duplication
-   ~/.steam/steam/ is a symlink to ~/.local/share/Steam/
-   Both paths are valid, causing every wallpaper to appear twice.
-   SOLUTION IMPLEMENTED: Path.resolve() before dedup at both the
-   root path level and individual wallpaper path level.
+~/.cache/mural/           Can be deleted
+  thumbnails/, pictures/, stills/
+  current_palette.json    For Waybar and scripts
 
-5. Wayland display env vars in systemd service
-   WAYLAND_DISPLAY and DISPLAY are not inherited by user services.
-   SOLUTION IMPLEMENTED: runner.py copies env vars explicitly to
-   lwe subprocess. Service unit has PassEnvironment for display vars.
-   XDG_SESSION_TYPE "unspecified" is overridden to "wayland" when
-   WAYLAND_DISPLAY is set.
+The older wallpaper_properties.json is read once and then left alone.
 
-6. Python 3.14 + dasbus annotation incompatibility
-   from __future__ import annotations makes dasbus's @dbus_interface
-   decorator fail (can't resolve string annotations at class definition).
-   SOLUTION IMPLEMENTED: Removed from __future__ import annotations
-   from service.py. Dasbus requires real type objects at decoration time.
+Defaults are in _DEFAULT_SETTINGS in gui/settings_tab.py and _DEFAULTS in
+config.py. Settings has eight pages: General, Monitors, Pausing, Picture and
+Speed, Changing Wallpapers, Colours and Lights, Desktop, Advanced. _ON_PAGE
+says which setting is where.
 
-7. GI (PyGObject) in venv
-   gi is a system package (python-gobject via pacman) and cannot be
-   pip installed into a venv normally.
-   SOLUTION IMPLEMENTED: Venv created with --system-site-packages so
-   gi is visible. install.sh uses this flag.
-
-8. D-Bus name registration timing
-   Service must register on D-Bus before GUI times out (10s window).
-   SOLUTION IMPLEMENTED: Service registers immediately at startup,
-   before running any discovery or heavy initialization.
-
-9. CEF / web wallpaper memory
-   lwe uses CEF for web wallpapers: ~200-300MB RAM per instance.
-   No mitigation currently. Document as known limitation.
-
-10. lwe process accumulation bug (FIXED)
-    Auto-restart backoff timer was firing during intentional stops,
-    spawning one extra lwe per wallpaper switch.
-    SOLUTION IMPLEMENTED: _intentional_stop flag + psutil pre-spawn
-    guard kills any orphaned lwe before starting new one.
+Author options (project.json):
+  Web wallpapers get real types: true/false, numbers and text. Dropdown values
+  stay text. Conditions decide what the window shows. Presets from the
+  Workshop are laid over the defaults of the wallpaper they belong to.
 
 ---
 
-DEVELOPMENT SETUP
------------------
+8. PLASMA
+---------
 
-Prerequisites:
-  - CachyOS, Arch, or Manjaro
-  - KDE Plasma 6
-  - Python 3.11+
-  - linux-wallpaperengine-git (paru -S linux-wallpaperengine-git)
-  - python-gobject (sudo pacman -S python-gobject)
-  - Git
+The engine's window and Plasma's desktop share KWin's lowest layer. To keep
+icons and the right-click menu, Mural:
+  - selects its own wallpaper plugin, which is transparent
+  - recreates the desktop window once, so Plasma stops treating it as solid
+  - raises it in front of the engine with a KWin script
+  - passes the mouse position on to the engine
 
-Clone and setup:
+The setting is plasma_desktop_integration. A changed plugin only counts after
+plasmashell restarts.
+
+---
+
+9. MATCHING OTHER PROGRAMS
+--------------------------
+
+core/theming.py does this in the service whenever a wallpaper changes, and
+GetThemeStatus says what each tool did or why it couldn't.
+
+  pywal, matugen   Run on a still of the wallpaper
+  Waybar           Reads current_palette.json
+  Hyprland         Border colours over its socket
+  OpenRGB          Its SDK server on port 6742, which has to be on
+  Login screen     Plasma Login Manager, SDDM, and LightDM's GTK and Slick
+                   greeters. Needs the password, and can be undone.
+                   Not possible with GDM
+
+Tested in private sessions with the real pywal, matugen, Waybar, Hyprland and
+the SDDM greeter. OpenRGB and LightDM were only tested with stand-ins.
+
+---
+
+10. DEVELOPMENT SETUP
+---------------------
+
+Build our engine first, see README.md. Then:
+
   git clone https://github.com/ian-vinson/mural.git
   cd mural
   python -m venv --system-site-packages .venv
-  source .venv/bin/activate.fish    # or activate for bash
+  source .venv/bin/activate.fish      # "activate" for bash
   pip install -r requirements-dev.txt
 
-Run the GUI (dev mode, no systemd):
-  python -m mural.main
+python-gobject comes from the system, which is why the environment needs
+--system-site-packages.
 
-Run the core service manually with debug output:
-  python -m mural.core.service --debug
+Be careful with your own desktop:
+  - Only one service can own com.mural.Core.
+  - A development copy uses the same settings files as your real Mural.
+  - install.sh makes Mural run from the folder it was started in. Don't
+    develop in that folder; use a git worktree.
 
-Run tests:
-  pytest tests/
-  # All 60 tests should pass
+To try changes safely, use a temporary HOME and a private D-Bus session.
+Stop the real service first if you run the service by hand:
 
-Check D-Bus methods directly:
-  python3 -c "
-  from dasbus.connection import SessionMessageBus
-  bus = SessionMessageBus()
-  proxy = bus.get_proxy('org.mural.Core', '/org/mural/Core')
-  print(proxy.GetMonitors())
-  print(proxy.GetStatus())
-  "
-
-Test mural-cli:
-  mural-cli status
-  mural-cli monitors
-  mural-cli palette
-
-Install for local testing (full install):
-  ./install.sh
-  mural
-
-Reinstall after changes:
   systemctl --user stop mural-core.service
-  rm -rf ~/.local/share/mural/venv
-  ./install.sh
+  python -P -m mural.core.service --debug
+  systemctl --user start mural-core.service
+
+-P is needed in the repository's folder, because platform/ has the name of a
+module of Python.
 
 ---
 
-DEPENDENCIES
-------------
+11. TESTS
+---------
 
-Production (requirements.txt):
-  PySide6>=6.6.0          GUI framework
-  dasbus>=1.7             D-Bus IPC (Python)
-  requests>=2.31.0        HTTP client
-  Pillow>=10.0.0          Image processing + palette extraction
-  psutil>=5.9.0           Process management + battery detection
-  watchdog>=3.0.0         File system watching
+Mural
+  scripts/run-tests.sh tests/       Private folders and no D-Bus
+  ruff check .
+  PYTHON=python3.13 scripts/run-tests.sh tests/
 
-System (pacman, not pip):
-  python-gobject          gi.repository — required for GLib/D-Bus
-  linux-wallpaperengine   Rendering backend (AUR: linux-wallpaperengine-git)
+  954 tests passed on Python 3.11, 3.13 and 3.14 on 1 January 2027. GitHub
+  runs them on every push, with ruff and a package build.
+  tests/private_env.py stops a test that touches the real settings.
+  Don't set TMPDIR to a long path: socket paths can have 107 characters.
 
-Optional (pacman or AUR):
-  python-pywal            pywal color scheme integration
-  matugen                 Material You theming
-  openrgb                 RGB hardware sync
+Engine
+  140 unit cases and 320 scene checks passed on the same day.
+  tools/compare/ has the checks that draw:
+    test_scenes.py          Scenes made for this, by feature
+    test_monitors.py        Monitors that come, go and turn
+    test_resize.py          Resolution changes, as games make them
+    test_first_picture.py   No black gap between wallpapers
+    test_transitions.py     All transitions
+    test_paused_pages.py, test_ending_pages.py   Web pages
+    test_private.py         The sandbox the others run in. Takes no engine
+    capture.py, reference.py, report.py          Ours beside the real program
 
-Development (requirements-dev.txt):
-  pytest>=7.4.0
-  pytest-qt>=4.2.0        Qt widget testing
-  pytest-asyncio>=0.23.0
-  pytest-mock>=3.12.0
-  black>=23.0.0           Formatting
-  ruff>=0.1.0             Linting
-  mypy>=1.5.0             Type checking
-  PySide6-stubs>=6.6.0    Type stubs for PySide6
+  GitHub's engine check doesn't start by itself on branches:
+    gh workflow run cmake.yml --ref BRANCH
 
 ---
 
-ADDING A NEW FEATURE — CHECKLIST
-----------------------------------
-
-1. Add config key with default to settings_tab.py _DEFAULTS dict
-2. Add UI control in the appropriate _build_*_section() method
-3. Add to _populate_from_settings() and _collect_settings()
-4. Add to service.py IMuralCore interface if D-Bus method needed
-5. Implement in MuralCoreService
-6. If it affects lwe command: add to runner.py _build_command()
-   or update_playback() parameter list
-7. Thread through service.py ApplySettings() → runner.update_playback()
-8. Add test in tests/
-
----
-
-CONFIG FILE FORMAT (~/.config/mural/config.json)
---------------------------------------------------
-
-Key config keys and their types/defaults:
-
-  # Playback
-  fps_limit: int = 30
-  mute_audio: bool = False
-  volume: int = 80
-  no_automute: bool = False
-  no_audio_processing: bool = False
-  disable_mouse: bool = False
-  disable_parallax: bool = False
-  disable_particles: bool = False
-  clamping: str = "clamp"
-  video_hwaccel: str = "auto"
-  video_loop_default: str = "loop"
-  process_priority: str = "normal"
-  
-  # Transitions
-  fade_transition: bool = True
-  fade_duration_ms: int = 400
-  transition_mode: str = "auto"
-  
-  # Pause conditions
-  on_app_focused: str = "keep"
-  on_app_maximized: str = "keep"
-  on_app_fullscreen: str = "pause"
-  fullscreen_pause: bool = True
-  fullscreen_pause_only_active: bool = False
-  fullscreen_ignore_appids: list = []
-  pause_on_battery: bool = True
-  on_display_sleep: str = "stop"
-  pause_app_list: list = []
-  pause_on_vram_exhausted: bool = False
-  vram_threshold_mb: int = 256
-  
-  # Playlist/schedule
-  playlist_interval_minutes: int = 0
-  time_schedule_enabled: bool = False
-  time_schedule: list = []
-  
-  # Linux integration
-  pywal_on_change: bool = False
-  pywal_source: str = "primary"
-  matugen_source: str = "disabled"
-  openrgb_sync: bool = False
-  openrgb_color_source: str = "dominant"
-  hyprland_sync: bool = False
-  hyprland_sync_inactive: bool = False
-  hyprland_color_source: str = "dominant"
-  show_now_playing: bool = True
-  mpris_to_wallpaper: bool = False
-  
-  # Screensaver/SDDM
-  screensaver_enabled: bool = False
-  screensaver_timeout_minutes: int = 5
-  auto_sddm_update: bool = False
-  
-  # KDE Activities
-  activity_sync_enabled: bool = False
-  activity_wallpapers: dict = {}
-
----
-
-AUR SUBMISSION NOTES
+12. ADDING A FEATURE
 --------------------
 
-Package name: mural-git (tracks main branch)
+  1. A setting: add the default in gui/settings_tab.py, put it on a page in
+     _ON_PAGE, and add it to config.py if the service needs a default.
+  2. Something the window asks for: a method in IMuralCore and
+     MuralCoreService. No "from __future__ import annotations" in service.py.
+  3. Something the engine does: a field or command in its socket, listed by
+     --capabilities. In Mural, check features.py before using it, and hide or
+     disable the control if the engine can't.
+  4. New files with user data: add them to core/backup.py.
+  5. A test that fails without the change.
+  6. CHANGELOG.md, and a line in docs/origin/README.md.
 
-To update after changes:
-  1. makepkg --printsrcinfo > .SRCINFO
-  2. Push to AUR git:
-     git clone ssh://aur@aur.archlinux.org/mural-git.git aur-mural
-     cp PKGBUILD .SRCINFO aur-mural/
-     cd aur-mural
-     git add -A
-     git commit -m "Update to v0.2.0"
-     git push
-
-Test PKGBUILD locally first:
-  mkdir /tmp/mural-aur-test
-  cp PKGBUILD /tmp/mural-aur-test/
-  cd /tmp/mural-aur-test
-  makepkg -si
+Colours come from gui/look.py. A test refuses fixed text and background
+colours elsewhere.
 
 ---
 
-REFERENCE LINKS
----------------
-linux-wallpaperengine:
-  https://github.com/Almamu/linux-wallpaperengine
+13. PROBLEMS ALREADY SOLVED, AND TRAPS
+--------------------------------------
 
-lwe DeepWiki (architecture docs):
-  https://deepwiki.com/Almamu/linux-wallpaperengine
+Service
+  - After=dbus.service in the unit, so D-Bus outlives the wallpapers at
+    logout. The browser aborts without it, and pages lose their data.
+  - KillMode=mixed in the unit. With control-group the browser ended together
+    with the engine, and pages lost their data.
+  - dasbus needs real types when a class is made, so service.py has no
+    postponed annotations.
+  - Display variables aren't there in a user service. runner.py passes them on
+    and works out XDG_SESSION_TYPE.
+  - A pause can arrive in the moment before the engine starts. Never ask
+    "is it running?" to decide whether to remember a pause.
 
-KDE Plasma Wallpaper Plugin API:
-  https://develop.kde.org/docs/plasma/
+Window
+  - PySide: don't call QLabel.buddy() on a form's label. The control becomes
+    unusable.
+  - Threads have to be kept until they end, or closing the window crashes.
+  - Texts from wallpapers are plain text, never HTML.
 
-dasbus (D-Bus library):
-  https://dasbus.readthedocs.io/
+Engine
+  - Every 3D scene needs the size of its own monitor, not of all together.
+  - Shaders are prepared once and shared while a wallpaper uses them. Anything
+    that changes the result has to be part of the key.
+  - The browser can send one more picture after its page is gone.
+  - CefInitialize replaces the SIGINT and SIGTERM handlers with its own, which
+    end the program without saving. disable_signal_handlers doesn't prevent
+    that, so WebBrowserContext puts ours back.
+  - Web addresses of pages are fixed when the browser starts. That's why
+    changing pages needs a restart today.
+  - Copying a build folder keeps the old library path. Correct it before
+    using the copy.
 
-pywal:
-  https://github.com/dylanaraps/pywal
+Steam
+  - ~/.steam/steam is a link to ~/.local/share/Steam. Resolve paths before
+    comparing them.
 
-matugen:
-  https://github.com/InioX/matugen
-
-OpenRGB SDK:
-  https://gitlab.com/CalcProgrammer1/OpenRGB
-
-Hyprland IPC:
-  https://wiki.hyprland.org/IPC/
-
-wallpaper-engine-kde-plugin (reference):
-  https://github.com/catsout/wallpaper-engine-kde-plugin
-
-Flatpak PySide6 BaseApp:
-  https://github.com/flathub/io.qt.PySide.BaseApp
+Known and still open: see "Known problems" in README.md and
+LWE_ISSUES_TRACKER.txt.
 
 ---
+
+14. LOGS AND CRASHES
+--------------------
+
+Mural has no log file of its own. The service and the engine write to the
+journal:
+
+  journalctl --user -u mural-core.service -f
+  journalctl --user -u mural-core.service --since "1 hour ago"
+  coredumpctl list
+  coredumpctl info -1                 The newest crash of any program
+
+Ctrl+Shift+D in the window turns on the developer mode for drawing problems.
+
+---
+
+15. PACKAGING
+-------------
+
+Nothing is published yet.
+
+  install.sh, uninstall.sh   Work, for one user
+  PKGBUILD                   Not ready: it names a tag that doesn't exist,
+                             depends on the original engine, and asks for
+                             python-pyside6, which Arch calls pyside6
+  Engine PKGBUILD            packaging/archlinux in the engine repository.
+                             Still builds the original project
+  AppImage                   scripts/build-appimage.sh. Not tested recently
+  Flatpak                    Not ready: checksums are missing
+
+To decide before the first release:
+  - package names, and what happens next to the original engine
+  - the D-Bus name
+  - lib.sceneScript.d.ts, two solidlayer_instance files and tools/reversing/
+    in the engine repository
+
+---
+
+16. RULES FOR CONTRIBUTIONS
+---------------------------
+
+Mural and its engine are GPL-3.0. For the engine, these sources are fine:
+  - our own code, and the original project with its history and credit,
+    also its pull requests once their origin is checked
+  - Wallpaper Engine's public documentation
+  - general graphics references
+  - the file formats of wallpapers you have installed
+  - what the real program visibly does
+
+Not accepted:
+  - anything from decompiling or searching inside Wallpaper Engine's programs
+  - code or formulas taken from other renderers without a clear origin and a
+    fitting licence
+  - Wallpaper Engine's files or Workshop content
+
+Keep the real author on commits with someone else's work, and add an origin
+note. Show the problem, the cause and the difference. No fixes that only work
+for one wallpaper. Use made-up pictures in screenshots.
+
+---
+
+17. LINKS
+---------
+
+  Engine, our fork      https://github.com/ian-vinson/linux-wallpaperengine
+  Original engine       https://github.com/Almamu/linux-wallpaperengine
+  Wallpaper Engine docs https://docs.wallpaperengine.io
+  Plasma                https://develop.kde.org/docs/plasma/
+  dasbus                https://dasbus.readthedocs.io/
+  Hyprland sockets      https://wiki.hypr.land/ipc/
+  matugen               https://github.com/InioX/matugen
+  OpenRGB               https://gitlab.com/CalcProgrammer1/OpenRGB
 
 END OF DEVGUIDE.txt

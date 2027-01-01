@@ -9,7 +9,7 @@
 Monitor detection uses ``xrandr``.  Wallpaper apply/stop is routed
 through the Core Service D-Bus interface.
 
-Note from DEVGUIDE: X11 root window mode does NOT work if a compositor
+Note: X11 root window mode does NOT work if a compositor
 is drawing the background.  XFCE with Xfwm4 compositor may need the
 compositor disabled for lwe to render correctly.
 """

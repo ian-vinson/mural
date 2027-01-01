@@ -18,7 +18,7 @@
 
 """Main application window.
 
-Layout (mirrors the DEVGUIDE specification)::
+Layout::
 
     ┌──────────────────────────────────────────────────┐
     │  [Library] [Create] [Playlist] [Community] [...] │

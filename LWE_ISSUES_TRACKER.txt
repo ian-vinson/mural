@@ -1,0 +1,248 @@
+MURAL - ENGINE ISSUES TRACKER
+=============================
+Last updated: 2027-01-01
+Mural aeec82a, engine 27a4d2e, branch phase3-end in both repositories.
+
+This replaces the tracker of 2026-06-26. It also replaces
+KNOWN_ISSUES_v4.txt in the engine repository, which stops in August 2026 and
+lists many things as pending that are done.
+
+Results come from tests on one PC: CachyOS, Plasma 6 on Wayland, AMD RX 9070
+XT, two 3440x1440 monitors.
+
+---
+
+SUMMARY
+-------
+
+  Issues from June 2026      24
+    Done                     21
+    Partly done               2   (06, 15)
+    Still there, harmless     1   (22)
+
+  Open now                   14   (OPEN-01 to OPEN-16 without 04 and 05)
+  Never tested                6
+
+  Compared with Wallpaper Engine: 82 wallpapers
+    Correct                  75
+    Minor flaw                7
+    Wrong, blank or crash     0
+  The 7 with a flaw, and 6 without a usable recording of the real program,
+  were reviewed and accepted by the maintainer on 1 January 2027.
+
+---
+
+OPEN
+----
+
+OPEN-01  Web pages restart the engine
+  Changing to or from a web wallpaper needs a new engine. The old picture
+  stays meanwhile, unless another page stays on screen: then there is no
+  wallpaper for 0.5 to 0.7 s, or up to 3.4 s next to a heavy scene.
+  Plan: Phase 6, Part B. A trial worked.
+
+OPEN-02  Memory while changing web pages without a restart
+  Only in that trial. One run had 367 MB after 20 changes and 480 MB after
+  80. Cause not known. Find it before building OPEN-01.
+
+OPEN-03  A crash loses a web page's latest data
+  Pages keep their data when the engine ends normally. After a crash,
+  everything since its start is gone. The same if the compositor ends first
+  (OPEN-14). Plan: with OPEN-01.
+
+OPEN-06  A web wallpaper stays empty
+  1081733658, a music visualizer. Black with and without sound, and its log
+  has no error. Cause not known.
+
+OPEN-07  Loading longer than 8 seconds
+  When a new engine needs longer, the old one ends first and there is no
+  wallpaper until the new one draws. All 16 scenes measured here load in
+  under 3 s, so slower PCs are affected more.
+
+OPEN-08  The other monitor stands still while a 3D scene reloads
+  Only when a monitor's size changes and nothing is paused.
+
+OPEN-09  Missing _rt_FullDepthBuffer
+  Logged by 2885197064, 3470948192 and 3662790108, among others. No installed
+  wallpaper was found to use soft
+  particles, so it was left out.
+
+OPEN-10  Levels of shadows and volumetric light
+  Always the best level. Soft shadows (PCSS) and ambient occlusion (SSAO)
+  don't exist. Was ISSUE-15.
+
+OPEN-11  Dark wallpapers and RGB lights
+  The lights can become almost black.
+
+OPEN-12  Whole shaders in the log
+  Driver warnings print complete shader sources. Still there on 1 January
+  2027, for example with 3470948192.
+
+OPEN-13  Files to decide about before the release
+  lib.sceneScript.d.ts, assets/materials/util/solidlayer_instance.json,
+  solidlayer_instance_4.json and tools/reversing/ in the engine repository.
+
+OPEN-14  The compositor ends before the engine
+  When KWin crashes, or a desktop ends its compositor before Mural's service,
+  web pages lose what they saved since the engine started. GTK inside the
+  browser ends the whole program when its X connection breaks, before the
+  engine can save. A normal Plasma logout stops Mural first.
+  Plan: save page data now and then, with OPEN-01.
+
+OPEN-15  A web wallpaper turns white with music
+  1748506393, a fluid that follows the sound. Black until there is sound or
+  the mouse moves, which may be right, then almost completely white with loud
+  music. Not compared with the real program.
+
+OPEN-16  Two effects with shader errors
+  2186389461: 'v_Bounds' is undeclared. 3300031038: a value that can't be
+  written to (a_TexCoord). The rest of both scenes is drawn. Cause not known.
+  The first was NEW-36 in the old file.
+
+NEVER TESTED
+  Real RGB lights; changing the real login screen; a screen reader; a Steam
+  download finishing while Mural is open; X11; the fixes for games with a
+  game that changes the resolution.
+
+---
+
+ACCEPTED MINOR FLAWS
+--------------------
+Reviewed on 1 January 2027. Don't change how these look without asking.
+
+  2955378002   884307090   3477054430   1257854882
+  2681880830   2320765963  3335202561
+
+No usable recording of the real program, accepted by eye:
+  3122339805   2834154664  3100731584
+  2222175059   3400382603  819975922
+
+---
+
+THE 24 ISSUES FROM JUNE 2026
+----------------------------
+
+Crashes
+  01  Text where a number is expected            DONE
+  02  solidlayer.json not found                  DONE
+  03  Unknown types of options                   DONE  Logged and skipped
+  04  PKGV0024 packages                          DONE  Mural no longer warns
+                                                       about versions
+  05  particle/halo_2 missing                    DONE
+  06  genericimage4 not found, wrong folder      PARTLY  Mural passes the
+                                                       right folder. Given the
+                                                       one above, the engine
+                                                       still misses files
+  24  Option type "uwu"                          DONE  Same as 03
+
+Wrong pictures
+  07  Camera paths                               DONE  Also zoom and shake
+  08  Volumetric light                           DONE  Levels: OPEN-10
+  09  MDLV0013 puppets                           DONE  All 244 installed
+                                                       puppet files can be read
+  10  Parallax and zoom                          DONE  Measured beside the real
+                                                       program
+  11  Shaders with the wrong types               DONE
+
+Missing features
+  12  Speed for every wallpaper                  DONE  5 to 1000%, not for web
+  13  Position                                   DONE  With zoom, flip and
+                                                       alignment
+  14  Anti-aliasing                              DONE  --msaa. As in Wallpaper
+                                                       Engine, only in scenes
+                                                       with a 3D model
+  15  Shadow quality                             PARTLY  Shadows work, levels
+                                                       don't: OPEN-10
+  16  Reflections on or off                      DONE  --reflections
+  17  Post-processing                            DONE  --post-processing
+  18  Texture resolution                         DONE  --texture-resolution
+  19  Speed of videos                            DONE  With 12
+  20  Modern JavaScript                          DONE  QuickJS
+  21  Conditions of options                      DONE  In Mural
+
+Minor
+  22  GLFW error 65548 in windows on Wayland     STILL THERE  Harmless. Wayland
+                                                       windows can't be placed
+  23  "Stop requested by driver"                 DONE  Only when the
+                                                       compositor ends
+
+---
+
+ALSO DONE SINCE JUNE
+--------------------
+
+Drawing
+  Puppet animation, attachments and several meshes; 3D models with bones;
+  lights, shadows, light beams, fog and reflections; HDR glow; particles in
+  3D, ropes and child systems; effects on text; Chinese, Japanese and Korean
+  text; timelines with loops, mirrors and events; scene scripts; sound
+  spectrum and particles that follow music; 27 transitions.
+
+Web pages
+  Options with real types, music and album pictures, saved data, files from
+  folders, and frozen pages while paused.
+
+Running
+  Control socket with live changes; monitors that go and come back; no black
+  gap between wallpapers; pausing for windows on Plasma.
+
+Fixed on 31 December 2026 and 1 January 2027
+  4ac71fb  3D scenes used the width of both monitors together
+  56f9e9d  3D scenes reloaded during games, also while paused
+  858b00e  Slow loading. Live Solar System 16.3 to 2.4 s, Ocarina of Time
+           9.5 to 1.9 s. 923 shaders were prepared where 40 were different
+  302de1d  Paused web pages kept working
+  baba5c8  Crash when a page with closing code ended
+  27a4d2e  Folders left in /tmp (OPEN-04), and stop signals lost at the start
+  Mural 51df0dd            Page data lost when the engine was replaced
+  Mural 77a701a            A pause lost at the start, 35% of a core in a game
+  Mural 0cf2e67, db262b8   Other changes lost while an engine loads
+  Mural aeec82a            The browser aborted when D-Bus ended first at logout,
+                           and page data was lost (OPEN-05)
+
+---
+
+REPORTING A NEW ISSUE
+---------------------
+
+Write down:
+  - the wallpaper's name and Workshop number, and its type
+  - what you see, and what you expected
+  - which monitor, and what was running
+  - whether it happens every time
+
+Save the log soon after it happens (fish and bash):
+  journalctl --user -u mural-core.service --since "1 hour ago" --no-pager > ~/mural-log.txt
+
+After a crash, this shows the newest one of any program:
+  coredumpctl info -1 --no-pager
+
+Entry format:
+  OPEN-NN  Short title
+    What happens, and with which wallpapers.
+    Cause, or "not known".
+    Plan.
+
+Add new ones with the next free number. When something is fixed, move it to
+"Also done" with its commit. Don't reuse numbers.
+
+---
+
+WHERE TO LOOK
+-------------
+
+  Engine      https://github.com/ian-vinson/linux-wallpaperengine
+  Original    https://github.com/Almamu/linux-wallpaperengine
+  Origins     docs/origin/README.md in both repositories
+  Socket      docs/CONTROL_SOCKET.md in the engine repository
+  Quality     docs/rendering/QUALITY.md in the engine repository
+
+  src/WallpaperEngine/Data/Parsers/   Wallpaper, texture, puppet and package files
+  src/WallpaperEngine/Render/         Drawing, lights, glow, text, transitions
+  src/WallpaperEngine/Scripting/      Scene scripts
+  src/WallpaperEngine/Audio/          Sound and spectrum
+  src/WallpaperEngine/WebBrowser/     Web pages
+  src/WallpaperEngine/Application/    Main loop, monitors, control socket
+  tools/compare/                      Checks that draw
+
+END OF LWE_ISSUES_TRACKER.txt
