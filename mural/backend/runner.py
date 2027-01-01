@@ -41,7 +41,7 @@ import subprocess
 import threading
 import time
 from collections import deque
-from collections.abc import Collection, Mapping, Sequence
+from collections.abc import Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any, Callable
@@ -170,6 +170,16 @@ def _why_not(wallpaper: str) -> str:
     return ""
 
 
+def _pages(paths: Iterable[str]) -> frozenset[str]:
+    """The web pages among these wallpapers, by what the engine keeps their data under."""
+    found = set()
+    for path in paths:
+        project = read_project(path)
+        if str(project.get("type", "")).lower() == "web":
+            found.add(str(project.get("workshopid") or Path(path).resolve()))
+    return frozenset(found)
+
+
 def _read_pid_file() -> int | None:
     try:
         return int(_PID_FILE.read_text(encoding="utf-8").strip())
@@ -253,6 +263,7 @@ class _Engine:
     process: "subprocess.Popen[bytes]"
     control: EngineControl | None
     readers: "tuple[threading.Thread | None, ...]"
+    pages: frozenset[str] = frozenset()
 
 
 @dataclass
@@ -422,6 +433,9 @@ class BackendRunner:
         self._retire_thread: threading.Thread | None = None
         self._retiring: list[_Engine] = []
         self._retiring_lock = threading.Lock()
+        self._shown_pages: frozenset[str] = frozenset()
+        # Engines with web pages, until they have ended and written the data of their pages.
+        self._with_pages: list[_Engine] = []
         self._replacements = 0
         self._drawn: "subprocess.Popen[bytes] | None" = None  # the last one that was seen to draw
         self._pending_assignments: list[WallpaperAssignment] | None = None
@@ -862,16 +876,20 @@ class BackendRunner:
     def _replace_process(self) -> None:
         """Start a new engine, and stop the old one once the new one draws."""
         old = _Engine(
-            self._process, self._control, (self._stdout_thread, self._stderr_thread)
+            self._process, self._control, (self._stdout_thread, self._stderr_thread), self._shown_pages
         ) if self._process is not None else None
         with self._retiring_lock:
             if old is not None:
                 self._retiring.append(old)
-            on_screen = list(self._retiring)
+                if old.pages:
+                    self._with_pages.append(old)
             self._replacements += 1
             number = self._replacements
         self._intentional_stop = False
         self._stop_event.clear()
+        self._end_pages(_pages(self._wallpaper_options(a).path for a in self._assignments))
+        with self._retiring_lock:
+            on_screen = list(self._retiring)
         self._start_process(spare={engine.process.pid for engine in on_screen})
         new_process, new_control = self._process, self._control
 
@@ -893,6 +911,28 @@ class BackendRunner:
 
         self._retire_thread = threading.Thread(target=_retire, name="lwe-retire", daemon=True)
         self._retire_thread.start()
+
+    def _end_pages(self, pages: frozenset[str]) -> None:
+        """Stop the engines that show one of *pages*, before a new one shows it as well.
+
+        An engine reads the data of a page when it starts, and writes it when it
+        ends. If both ran at once, the new one would start with old data, and
+        write over the new data later. There's no wallpaper until it draws.
+        """
+        with self._retiring_lock:
+            self._with_pages = [e for e in self._with_pages if e.process.poll() is None]
+            engines = [e for e in self._with_pages if e.pages & pages]
+        if not engines:
+            return
+        if any(engine.process is self._process for engine in engines):
+            self._process = None  # so nobody takes this for a crash
+        self._end(engines)
+        for engine in engines:
+            # Another thread may have been ending it already.
+            try:
+                engine.process.wait(timeout=_SIGTERM_TIMEOUT + 1.0)
+            except subprocess.TimeoutExpired:
+                logger.warning("The engine doesn't end, its pages lose their data (pid=%d)", engine.process.pid)
 
     def _end(self, engines: "list[_Engine]") -> None:
         """Stop engines that were replaced."""
@@ -1266,6 +1306,7 @@ class BackendRunner:
         self._shown_options = {
             a.monitor: self._wallpaper_options(a) for a in self._assignments
         }
+        self._shown_pages = _pages(shown.path for shown in self._shown_options.values())
         self._errors.clear()
         logger.info("Starting lwe: %s", " ".join(cmd))
 

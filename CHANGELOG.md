@@ -67,6 +67,9 @@ All notable changes to Mural are documented here.
 - Fixed: Mural could crash when clicking quickly from one wallpaper to the next.
 - Fixed: changing away from a web wallpaper crashed the old engine, which left the screen black for a moment and lost
   what the page had saved. The old wallpaper now stays until the new one has drawn.
+- A web page that stays on one monitor while the engine is replaced, for example because the other monitor gets a web
+  page, no longer loses what it saved. The wallpapers are gone for about half a second then, or longer if the other one
+  takes long to load.
 - Fixed: playlists, automation, the schedule and KDE Activities showed wallpapers whose age rating is hidden.
 - Moving between wallpapers with the arrow keys; Enter shows one, Space selects it.
 - The window tells in words whether wallpapers are running, stopped or paused.

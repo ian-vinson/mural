@@ -301,6 +301,83 @@ def test_the_wallpaper_on_screen_stays_until_a_new_one_draws(tmp_path, monkeypat
     assert not _alive(engine)
 
 
+def _page_engine(tmp_path: Path) -> Engine:
+    """Like the real one, it reads the data of its pages when it starts, and writes it when it ends, which takes a moment."""
+    engine = Engine(tmp_path, "--control-socket <path>")
+    engine.binary.write_text(engine.binary.read_text().replace(
+        "signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))", textwrap.dedent(f"""\
+            import time
+            from pathlib import Path
+            pages = [Path({str(tmp_path)!r}, Path(word).name + ".data") for word in sys.argv if "/web" in word]
+            counts = {{page: int(page.read_text()) if page.exists() else 0 for page in pages}}
+            def end(*_):
+                time.sleep(0.3)
+                for page, count in counts.items():
+                    page.write_text(str(count + 10))
+                sys.exit(0)
+            signal.signal(signal.SIGTERM, end)""")).replace(
+        'print("start", os.getpid(), file=log, flush=True)',
+        'print("start", os.getpid(), *counts.values(), file=log, flush=True)'))
+    return engine
+
+
+def _show(tmp_path: Path, **names: str) -> list[WallpaperAssignment]:
+    for name in names.values():
+        (tmp_path / name).mkdir(exist_ok=True)
+        kind, number = ("web", 9000 + int(name[3:])) if name.startswith("web") else ("video", 1)
+        (tmp_path / name / "project.json").write_text(json.dumps({"type": kind, "workshopid": str(number)}))
+    return [WallpaperAssignment(monitor=monitor, wallpaper=str(tmp_path / name)) for monitor, name in names.items()]
+
+
+def _read(engine: Engine) -> list[list[int]]:
+    """What each engine found in the data of its pages"""
+    return [[int(word) for word in line.split()[2:]] for line in engine.lines() if line.startswith("start")]
+
+
+def test_a_page_that_stays_keeps_its_data(tmp_path, monkeypatch):
+    """The new engine may only read the data once the old one has written it."""
+    _isolate(monkeypatch, tmp_path)
+    monkeypatch.setattr(runner_mod, "_FADE_SECONDS", 0.1)
+    engine = _page_engine(tmp_path)
+    exits = []
+    runner = BackendRunner(
+        binary_path=engine.binary, on_running_changed=lambda _running: None, on_unexpected_exit=exits.append)
+    try:
+        runner.start(_show(tmp_path, A="web1", B="video"))
+        engine.wait_for(lambda: engine.requests("status"))
+        runner.start(_show(tmp_path, A="web1", B="web2"))
+        engine.wait_for(lambda: engine.starts() == 2)
+        assert _alive(engine) == [1]
+        runner.restart()
+        engine.wait_for(lambda: engine.starts() == 3)
+        assert _read(engine) == [[0], [10, 0], [20, 10]]
+        assert runner.is_running() and not exits
+    finally:
+        runner.stop()
+    assert (tmp_path / "web1.data").read_text() == "30"
+    assert not _alive(engine) and not runner._retiring
+
+
+def test_a_page_that_leaves_is_seen_until_the_new_wallpaper_draws(tmp_path, monkeypatch):
+    _isolate(monkeypatch, tmp_path)
+    monkeypatch.setattr(runner_mod, "_FADE_SECONDS", 0.3)
+    engine = _page_engine(tmp_path)
+    runner = BackendRunner(binary_path=engine.binary, on_running_changed=lambda _running: None)
+    try:
+        runner.start(_show(tmp_path, A="web1"))
+        engine.wait_for(lambda: engine.requests("status"))
+        runner.start(_show(tmp_path, A="web2"))
+        engine.wait_for(lambda: engine.starts() == 2)
+        assert _alive(engine) == [0, 1]
+        # Back while the first engine is still there, or just writing the data.
+        engine.wait_for(lambda: not runner._retiring)
+        runner.start(_show(tmp_path, A="web1"))
+        engine.wait_for(lambda: engine.starts() == 3)
+        assert _read(engine) == [[0], [0], [10]]
+    finally:
+        runner.stop()
+
+
 def test_stopping_while_changing_leaves_nothing_behind(tmp_path, monkeypatch):
     _isolate(monkeypatch, tmp_path)
     engine = Engine(tmp_path, "--control-socket <path>")
