@@ -76,6 +76,20 @@ class EngineControl:
             time.sleep(0.05)
         return False
 
+    def wait_answer(self, cancelled: Callable[[], bool]) -> bool:
+        """Wait until the engine answers, however long it loads.
+
+        Args:
+            cancelled: Stops waiting once it returns True.
+        """
+        while not cancelled():
+            try:
+                self.request("status", timeout=1.0)
+                return True
+            except OSError:
+                time.sleep(0.1)  # still loading
+        return False
+
     def listen(
         self,
         on_screens: Callable[[dict[str, Any]], None],

@@ -80,6 +80,8 @@ _PROPERTIES_FILE = Path("~/.config/mural/live_properties.json").expanduser()
 # stopped anyway, and how long loading one wallpaper may take.
 _FADE_SECONDS = 0.5
 _READY_TIMEOUT = 8.0
+# How often a new engine is told what changed while it was loading.
+_TELL_ATTEMPTS = 3
 
 # What the engine's --render-debug takes, apart from single objects.
 RENDER_DEBUG_TYPES = ("base-only", "no-solid-final", "pass-log")
@@ -423,6 +425,10 @@ class BackendRunner:
         self._control: EngineControl | None = None
         self._features: tuple[tuple[str, float], EngineFeatures] | None = None
         self._paused = False
+        # The engine still loads. It is told what changed meanwhile once it answers.
+        self._starting = False
+        self._told: dict[str, Any] = {}  # the playback settings the engine knows
+        self._crashed: "subprocess.Popen[bytes] | None" = None  # starts again in a moment
         self._problem = ""
         self._launch_count = 0
         self._shown_options: dict[str, _Shown] = {}
@@ -490,17 +496,21 @@ class BackendRunner:
             raise FileNotFoundError(f"lwe binary not found: {self._binary}")
 
         with self._lock:
-            self._pending_assignments = list(assignments)
-            self._debounce_generation += 1
-            generation = self._debounce_generation
-            if self._debounce_timer is not None:
-                self._debounce_timer.cancel()
-            timer = threading.Timer(
-                _DEBOUNCE_SECONDS, self._fire_debounced_start, args=(generation,)
-            )
-            timer.daemon = True
-            self._debounce_timer = timer
-            timer.start()
+            self._schedule(assignments)
+
+    def _schedule(self, assignments: list[WallpaperAssignment]) -> None:
+        """The part of start() that needs the lock."""
+        self._pending_assignments = list(assignments)
+        self._debounce_generation += 1
+        generation = self._debounce_generation
+        if self._debounce_timer is not None:
+            self._debounce_timer.cancel()
+        timer = threading.Timer(
+            _DEBOUNCE_SECONDS, self._fire_debounced_start, args=(generation,)
+        )
+        timer.daemon = True
+        self._debounce_timer = timer
+        timer.start()
 
     def _fire_debounced_start(self, generation: int) -> None:
         """Run the actual kill-old/spawn-new transition for the most
@@ -523,12 +533,13 @@ class BackendRunner:
                 return  # superseded by a newer start(), or cancelled by stop()/restart()
             self._debounce_timer = None
             assignments = self._pending_assignments
+            self._pending_assignments = None
             if assignments is None:
                 return
 
             if self._process and self._process.poll() is None:
                 old_process = self._process
-                if self._switch_live(assignments):
+                if self._loads_already(assignments) or self._switch_live(assignments):
                     return
                 if self._engine_has_control():
                     mode = "handover"
@@ -631,6 +642,16 @@ class BackendRunner:
     def _engine_has_control(self) -> bool:
         """Whether this engine knows ``--control-socket``."""
         return self.features().allows("--control-socket")
+
+    def _loads_already(self, assignments: list[WallpaperAssignment]) -> bool:
+        """Whether an engine that is starting will show *assignments* anyway."""
+        if not self._starting:
+            return False
+        usable = [a for a in assignments if not _why_not(a.wallpaper)]
+        if {a.monitor: a.wallpaper for a in usable} != {a.monitor: a.wallpaper for a in self._assignments}:
+            return False
+        self._assignments = usable  # other options are told once it answers
+        return True
 
     def _switch_live(self, assignments: list[WallpaperAssignment]) -> bool:
         """Show *assignments* on the running engine.
@@ -767,13 +788,11 @@ class BackendRunner:
                 logger.exception("Could not change the options")
 
     def _apply_options_once(self) -> None:
-        control, process = self._control, self._process
-        if control is not None and process is not None:
-            # An engine that is starting has read the options already.
-            control.wait_ready(_READY_TIMEOUT, lambda: process.poll() is not None)
         with self._lock:
             if not self._alive() or self._debounce_timer is not None:
                 return  # they are read when it starts
+            if self._starting:
+                return  # this is called again once it answers
             wanted = {a.monitor: self._wallpaper_options(a) for a in self._assignments}
             if wanted == self._shown_options:
                 return
@@ -949,18 +968,64 @@ class BackendRunner:
                     reader.join(timeout=1.0)
             logger.info("Retired the previous engine (pid=%d)", engine.process.pid)
 
-    def _announce_when_ready(
+    def _follow_start(
         self, process: "subprocess.Popen[bytes]", control: EngineControl | None
     ) -> None:
-        if control is not None:
-            control.wait_ready(_READY_TIMEOUT, lambda: process.poll() is not None)
-        else:
+        """Tell a new engine what changed while it was loading, and others that it's there."""
+        def _gone() -> bool:
+            return process.poll() is not None or self._process is not process
+
+        if control is None:
             time.sleep(1.0)
-        if self._process is process and process.poll() is None:
+            if not _gone():
+                self._announce(True)
+            return
+        ready = control.wait_ready(_READY_TIMEOUT, _gone)
+        if not ready:
+            if not _gone():
+                self._announce(True)
+            # Big wallpapers take longer. Once it answers, there may be no picture
+            # for another reason: all monitors are off.
+            control.wait_answer(_gone)
+            control.wait_ready(_READY_TIMEOUT, _gone)
+        for _ in range(_TELL_ATTEMPTS):
             with self._lock:
-                if self._paused and self._process is process:
-                    self._ask("set-playback", paused=True)
+                if _gone():
+                    return
+                if self._tell_playback():
+                    self._starting = False
+                    break
+            time.sleep(0.5)
+        else:
+            logger.warning("The new engine doesn't take the playback settings")
+            with self._lock:
+                if _gone():
+                    return
+                self._starting = False
+        self.apply_options()
+        if ready:
             self._announce(True)
+
+    def _playback(self) -> dict[str, Any]:
+        return {"fps": self._fps_limit, "volume": self._volume, "muted": self._mute_audio}
+
+    def _tell_playback(self) -> bool:
+        """Tell the engine the playback settings it doesn't know yet."""
+        if not self._has_playback():
+            return True  # they are on its command line, a change restarts it
+        wanted = {**self._playback(), "paused": self._paused}
+        if wanted == self._told:
+            return True
+        fields = {} if self._playback().items() <= self._told.items() else self._playback()
+        if self._told.get("paused") != self._paused:
+            fields["paused"] = self._paused
+        return self._set_playback(**fields)
+
+    def _set_playback(self, **fields: Any) -> bool:
+        if not self._ask("set-playback", **fields):
+            return False
+        self._told.update(fields)
+        return True
 
     def _announce(self, running: bool) -> None:
         if self._on_running_changed:
@@ -991,24 +1056,24 @@ class BackendRunner:
         return self._control is not None
 
     def _cancel_pending_debounce(self) -> None:
-        """Invalidate and cancel any pending debounced start().
+        """Invalidate and cancel any pending debounced start(). Needs the lock.
 
-        Bumps the generation counter first (under lock) so that even if
+        Bumps the generation counter first so that even if
         the timer has already begun running ``_fire_debounced_start`` and
         ``timer.cancel()`` is a no-op, its own generation check will still
         see the bump and abort — see ``_fire_debounced_start``.
         """
-        with self._lock:
-            self._debounce_generation += 1
-            timer = self._debounce_timer
-            self._debounce_timer = None
+        self._debounce_generation += 1
+        self._pending_assignments = None
+        timer = self._debounce_timer
+        self._debounce_timer = None
         if timer is not None:
             timer.cancel()
 
     def stop(self) -> None:
         """Stop the lwe process gracefully and join the monitor thread."""
-        self._cancel_pending_debounce()
         with self._lock:
+            self._cancel_pending_debounce()
             self._paused = False
             self._intentional_stop = True
             self._stop_event.set()
@@ -1049,16 +1114,14 @@ class BackendRunner:
         The picture stays, if the engine can do that. Otherwise it is stopped.
         """
         with self._lock:
-            waiting = self._debounce_timer is not None
+            # About to start for the first time, or again after a crash.
+            waiting = self._debounce_timer is not None or (
+                self._crashed is not None and self._process is self._crashed
+            )
             if (self._alive() or waiting) and self._has_playback():
-                # An engine that is still starting is told when it's ready.
                 self._paused = True
-                if (
-                    not self._alive()
-                    or not self._engine_answers()
-                    or self._ask("set-playback", paused=True)
-                ):
-                    return
+                if not self._alive() or self._starting or self._set_playback(paused=True):
+                    return  # an engine that is still starting is told once it answers
         self.stop()
 
     def resume(self) -> None:
@@ -1067,12 +1130,9 @@ class BackendRunner:
             if not self._paused:
                 return
             self._paused = False
-            if self._alive():
-                self._ask("set-playback", paused=False)
-
-    def _engine_answers(self) -> bool:
-        """Whether the engine has opened its socket yet."""
-        return self._control is not None and self._control.path.exists()
+            if not self._alive() or self._starting or self._set_playback(paused=False):
+                return
+        self.restart()  # or it would stand still for good
 
     def set_extra_props(self, props: dict[str, str]) -> None:
         """Change properties on top of the saved ones, for all wallpapers."""
@@ -1081,8 +1141,8 @@ class BackendRunner:
 
     def restart(self) -> None:
         """Restart lwe with the current assignments."""
-        self._cancel_pending_debounce()
         with self._lock:
+            self._cancel_pending_debounce()
             if self._process and self._process.poll() is None and self._engine_has_control():
                 self._replace_process()
                 return
@@ -1117,43 +1177,41 @@ class BackendRunner:
         quality: Mapping[str, str] | None = None,
     ) -> None:
         """Update playback settings. Restarts the engine only if it has to."""
-        before = self._launch_settings()
-        self._fps_limit = fps_limit
-        self._mute_audio = mute_audio
-        self._volume = volume
-        self._no_automute = no_automute
-        self._no_audio_processing = no_audio_processing
-        self._fullscreen_pause = fullscreen_pause
-        self._fullscreen_pause_only_active = fullscreen_pause_only_active
-        self._fullscreen_ignore_appids = fullscreen_ignore_appids or []
-        self._disable_mouse = disable_mouse
-        self._disable_parallax = disable_parallax
-        self._disable_particles = disable_particles
-        self._screen_span = screen_span
-        self._clamping = clamping
-        self._render_debug = render_debug
-        self._render_debug_type = render_debug_type
-        self._fade_transition = fade_transition
-        self._fade_duration_ms = fade_duration_ms
-        self._transition_mode = transition_mode
-        self._process_priority = process_priority
-        self._video_hwaccel = video_hwaccel
-        self._quality = dict(quality or {})
-        if not self.is_running():
-            return
-        if self._launch_settings() == before and self._has_playback():
-            with self._lock:
-                if self._ask(
-                    "set-playback", fps=self._fps_limit, volume=self._volume, muted=self._mute_audio
-                ):
-                    return
+        with self._lock:
+            before = self._launch_settings()
+            self._fps_limit = fps_limit
+            self._mute_audio = mute_audio
+            self._volume = volume
+            self._no_automute = no_automute
+            self._no_audio_processing = no_audio_processing
+            self._fullscreen_pause = fullscreen_pause
+            self._fullscreen_pause_only_active = fullscreen_pause_only_active
+            self._fullscreen_ignore_appids = fullscreen_ignore_appids or []
+            self._disable_mouse = disable_mouse
+            self._disable_parallax = disable_parallax
+            self._disable_particles = disable_particles
+            self._screen_span = screen_span
+            self._clamping = clamping
+            self._render_debug = render_debug
+            self._render_debug_type = render_debug_type
+            self._fade_transition = fade_transition
+            self._fade_duration_ms = fade_duration_ms
+            self._transition_mode = transition_mode
+            self._process_priority = process_priority
+            self._video_hwaccel = video_hwaccel
+            self._quality = dict(quality or {})
+            if not self._alive():
+                return
+            if self._launch_settings() == before and self._has_playback():
+                if self._starting or self._set_playback(**self._playback()):
+                    return  # an engine that is still starting is told once it answers
         self.restart()
 
     def _launch_settings(self) -> tuple[str, list[str]]:
         """Everything that only a new process can change."""
         kept: list[str] = []
         keep = True
-        for argument in self._build_command(self._assignments):
+        for argument in self._build_command(self._assignments, self._shown_options):
             if argument.startswith("--"):
                 keep = argument not in _PLAYBACK_OPTIONS
             if keep:
@@ -1180,8 +1238,15 @@ class BackendRunner:
     # Process lifecycle (called with _lock held)
     # ------------------------------------------------------------------
 
-    def _build_command(self, assignments: list[WallpaperAssignment]) -> list[str]:
-        """Build the lwe CLI command for the given assignments."""
+    def _build_command(
+        self, assignments: list[WallpaperAssignment], shown: Mapping[str, _Shown] | None = None
+    ) -> list[str]:
+        """Build the lwe CLI command for the given assignments.
+
+        Args:
+            shown: Their options by monitor, if they have been read already.
+        """
+        shown = shown or {}
         cmd: list[str] = [str(self._binary)]
 
         cmd += ["--properties-file", str(_PROPERTIES_FILE)]
@@ -1243,17 +1308,17 @@ class BackendRunner:
         # Screen assignments: one wallpaper across all monitors, or one for each.
         if self._screen_span and len(assignments) > 1:
             cmd += ["--screen-span", ",".join(a.monitor for a in assignments)]
-            cmd += self._screen_command(assignments[0])
+            cmd += self._screen_command(assignments[0], shown.get(assignments[0].monitor))
         else:
             for assignment in assignments:
                 cmd += ["--screen-root", assignment.monitor]
-                cmd += self._screen_command(assignment)
+                cmd += self._screen_command(assignment, shown.get(assignment.monitor))
 
         return self.features().filter(cmd)
 
-    def _screen_command(self, assignment: WallpaperAssignment) -> list[str]:
+    def _screen_command(self, assignment: WallpaperAssignment, shown: _Shown | None) -> list[str]:
         """What to show on the screen named just before."""
-        shown = self._wallpaper_options(assignment)
+        shown = shown or self._wallpaper_options(assignment)
         features = self.features()
         command: list[str] = []
         if features.allows("--display"):
@@ -1302,10 +1367,13 @@ class BackendRunner:
             self._control = EngineControl(
                 RUNTIME_DIR / f"engine-{os.getpid()}-{self._launch_count}.sock"
             )
-        cmd = self._build_command(self._assignments)
+        self._starting = self._control is not None
+        self._told = {**self._playback(), "paused": False}
+        # Read only once: they may change any time, and then the engine has to be told.
         self._shown_options = {
             a.monitor: self._wallpaper_options(a) for a in self._assignments
         }
+        cmd = self._build_command(self._assignments, self._shown_options)
         self._shown_pages = _pages(shown.path for shown in self._shown_options.values())
         self._errors.clear()
         logger.info("Starting lwe: %s", " ".join(cmd))
@@ -1428,13 +1496,12 @@ class BackendRunner:
         )
         self._monitor_thread.start()
 
-        if self._on_running_changed:
-            threading.Thread(
-                target=self._announce_when_ready,
-                args=(self._process, self._control),
-                name="lwe-ready",
-                daemon=True,
-            ).start()
+        threading.Thread(
+            target=self._follow_start,
+            args=(self._process, self._control),
+            name="lwe-ready",
+            daemon=True,
+        ).start()
 
         if self._on_screens_changed and self._control is not None:
             threading.Thread(
@@ -1451,7 +1518,8 @@ class BackendRunner:
         on_screens: Callable[[dict], None],
         on_shortcut: Callable[[str, str], None] | None,
     ) -> None:
-        if control.wait_ready(_READY_TIMEOUT, lambda: process.poll() is not None):
+        # However long it loads: nobody else would notice another monitor.
+        if control.wait_answer(lambda: process.poll() is not None):
             control.listen(on_screens, on_shortcut)
 
     def _forget_control(self) -> None:
@@ -1560,6 +1628,7 @@ class BackendRunner:
                 self._restart_count,
                 self._max_restarts,
             )
+            self._crashed = process
             # Interruptible sleep: stop()/start() sets _stop_event to wake us early.
             self._stop_event.wait(timeout=backoff)
             with self._lock:
