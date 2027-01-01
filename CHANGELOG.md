@@ -111,6 +111,7 @@ All notable changes to Mural are documented here.
   after an update, was forgotten: Mural said "Paused", and the wallpapers went on.
 - A pause, a monitor that is connected and changed options are no longer lost if a big wallpaper takes longer than eight
   seconds to start, and changing the volume meanwhile no longer starts it all over again.
+- A wallpaper is no longer lost if a setting that restarts the engine is changed right after choosing it.
 - The position preview shows scenes with the size "Automatic" as the monitor does: filling the screen, without bars
 - "Preview" shows a wallpaper with the position, zoom and colours chosen for it.
 - Tags and descriptions of a wallpaper were read as HTML in its details.

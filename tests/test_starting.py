@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import os
 import signal
+import threading
 import time
 from pathlib import Path
 
@@ -135,6 +136,59 @@ def test_monitors_are_heard_of_after_a_long_start(tmp_path, engine, make):
     assert list(seen[-1]) == ["DP-3"]
 
 
+@pytest.mark.parametrize("change", ["setting", "engine"])
+def test_a_restart_keeps_the_wallpaper_that_was_just_chosen(tmp_path, engine, make, change):
+    (tmp_path / "delay").write_text("0")
+    runner = make()
+    runner.start(_assign(tmp_path, "one"))
+    engine.wait_for(lambda: engine.requests("status"))
+    runner.start(_assign(tmp_path, "two"))
+    if change == "setting":
+        runner.update_playback(**_playback(clamping="border"))
+    else:
+        other = tmp_path / "other-engine"
+        other.write_text(engine.binary.read_text())
+        other.chmod(0o755)
+        runner.use_engine(other)
+    engine.wait_for(lambda: engine.starts() == 2)
+    time.sleep(0.5)
+    engine.wait_for(lambda: runner._control.path.exists())
+    assert runner._control.request("status")["screens"] == {"DP-3": str(tmp_path / "two")}
+    assert engine.starts() == 2
+
+
+def test_a_scaling_that_is_reset_before_the_start(tmp_path, engine, make):
+    (tmp_path / "delay").write_text("0")
+    runner = make()
+    runner.start(_assign(tmp_path, "one", scaling="fit"))
+    runner.set_scaling("DP-3", "default")
+    engine.wait_for(engine.starts)
+    assert runner._shown_options["DP-3"].display == {}
+
+
+def test_changed_options_do_not_bring_the_old_wallpaper_back(tmp_path, engine, make, monkeypatch):
+    (tmp_path / "delay").write_text("0")
+    runner = make()
+    one = _assign(tmp_path, "one")
+    runner.start(one)
+    engine.wait_for(lambda: engine.requests("status"))
+    chooser = threading.Thread(target=runner.start, args=(_assign(tmp_path, "two"),))
+
+    def _has_to_load_again(*_args):
+        if not chooser.ident:
+            chooser.start()
+            time.sleep(0.1)  # now it waits for the end of this change
+        return False
+
+    time.sleep(0.3)
+    monkeypatch.setattr(runner, "_change_options", _has_to_load_again)
+    options.save(one[0].wallpaper, "DP-3", WallpaperOptions({}, {"color": "1 0 0"}))
+    runner.apply_options()
+    engine.wait_for(lambda: engine.requests("set-wallpaper"))
+    time.sleep(0.5)
+    assert engine.requests("set-wallpaper")[-1]["path"] == str(tmp_path / "two")
+
+
 def test_a_pause_while_it_waits_after_a_crash(tmp_path, engine, make):
     (tmp_path / "delay").write_text("0")
     runner = make()
@@ -150,6 +204,21 @@ def test_a_pause_while_it_waits_after_a_crash(tmp_path, engine, make):
     runner.stop()
     time.sleep(2.2)
     assert engine.starts() == 2, "stopping counts as well"
+
+
+def test_stopping_between_two_engines_without_a_socket(tmp_path, engine, make):
+    plain = tmp_path / "plain"
+    plain.mkdir()
+    engine = Engine(plain, "")
+    runner = make(engine.binary, transition_mode="sequential", fade_transition=False)
+    runner.start(_assign(tmp_path, "one"))
+    engine.wait_for(engine.starts)
+    time.sleep(0.2)
+    runner.start(_assign(tmp_path, "two"))
+    engine.wait_for(lambda: runner.pid is None)
+    runner.stop()
+    time.sleep(0.8)
+    assert engine.starts() == 1 and not runner.is_running()
 
 
 def test_options_saved_in_the_moment_of_the_start(tmp_path, engine, make, monkeypatch):

@@ -592,6 +592,8 @@ class BackendRunner:
                 time.sleep(0.3)
 
             with self._lock:
+                if generation != self._debounce_generation:
+                    return  # stopped or changed again meanwhile
                 self._intentional_stop = False
                 self._stop_event.clear()
                 self._start_process()
@@ -804,8 +806,8 @@ class BackendRunner:
                     return
             elif self._signal_properties(wanted):
                 return
-            assignments = list(self._assignments)
-        self.start(assignments)
+            # Still with the lock, or this could undo a wallpaper chosen right now.
+            self._schedule(self._assignments)
 
     def _change_options(self, monitor: str, wanted: _Shown) -> bool:
         """Change the options of the wallpaper that's on *monitor* already.
@@ -879,7 +881,7 @@ class BackendRunner:
     def set_scaling(self, monitor: str, scaling: str) -> None:
         """Change what was asked for together with the wallpaper of *monitor*."""
         with self._lock:
-            for assignment in self._assignments:
+            for assignment in (*self._assignments, *(self._pending_assignments or ())):
                 if assignment.monitor == monitor:
                     assignment.scaling = scaling
 
@@ -1142,7 +1144,11 @@ class BackendRunner:
     def restart(self) -> None:
         """Restart lwe with the current assignments."""
         with self._lock:
+            pending = self._pending_assignments if self._debounce_timer is not None else None
             self._cancel_pending_debounce()
+            if pending:
+                # This start takes the place of the one that was about to happen.
+                self._assignments = self._usable(pending) or self._assignments
             if self._process and self._process.poll() is None and self._engine_has_control():
                 self._replace_process()
                 return
