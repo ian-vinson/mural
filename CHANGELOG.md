@@ -107,6 +107,8 @@ All notable changes to Mural are documented here.
 - Double-clicking a wallpaper uses the monitor chosen in the panel instead of always the first one.
 
 ### Fixed
+- A game or another reason to pause that came just before the wallpapers started, for example while the computer starts or
+  after an update, was forgotten: Mural said "Paused", and the wallpapers went on.
 - The position preview shows scenes with the size "Automatic" as the monitor does: filling the screen, without bars
 - "Preview" shows a wallpaper with the position, zoom and colours chosen for it.
 - Tags and descriptions of a wallpaper were read as HTML in its details.

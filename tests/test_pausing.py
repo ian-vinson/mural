@@ -8,6 +8,7 @@
 from __future__ import annotations
 
 import json
+import time
 
 import pytest
 
@@ -88,6 +89,30 @@ def test_every_reason_is_told_and_all_have_to_end(core):
     core._windows = Windows()
     core._check_window_state_pause()
     assert not core._runner.paused
+
+
+@pytest.mark.parametrize("how", ["pause", "stop"])
+def test_a_pause_counts_while_the_engine_is_about_to_start(tmp_path, monkeypatch, how):
+    """A game that is fullscreen while the service starts, or right after a change"""
+    core, engine = _started(tmp_path, _wallpaper(tmp_path, "one"), _wallpaper(tmp_path, "two"))
+    try:
+        core._runner.stop()
+        before = len(engine.requests("set-playback"))
+        core._apply_all()
+        assert not core._runner.is_running(), "it waits for more changes first"
+        core._set_pause("fullscreen", True, how)
+        if how == "pause":
+            engine.wait_for(lambda: [r["paused"] for r in engine.requests("set-playback")][before:] == [True])
+            assert core._runner.is_running() and core._runner.paused
+        else:
+            time.sleep(1)
+            assert not core._runner.is_running()
+        core._set_pause("fullscreen", False, how)
+        if how == "pause":
+            engine.wait_for(lambda: [r["paused"] for r in engine.requests("set-playback")][-1:] == [False])
+        engine.wait_for(core._runner.is_running)
+    finally:
+        core._runner.stop()
 
 
 class _Core:

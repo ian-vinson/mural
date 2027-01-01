@@ -1528,7 +1528,7 @@ class MuralCoreService(IMuralCore):
         if going_to_sleep:
             if on_sleep == "stop":
                 self._pause_reasons.add("sleep")
-                if self._runner and self._runner.is_running():
+                if self._runner:
                     self._runner.stop()
                     logger.info("Display sleep: stopped lwe to free memory")
         else:
@@ -1619,7 +1619,8 @@ class MuralCoreService(IMuralCore):
 
     def _stand_still(self, how: str) -> None:
         """Pause the wallpapers, or stop the engine if *how* is ``"stop"``."""
-        if self._runner and self._runner.is_running():
+        # Also if nothing runs yet: an engine may be about to start.
+        if self._runner:
             if how == "stop":
                 self._runner.stop()
             else:
