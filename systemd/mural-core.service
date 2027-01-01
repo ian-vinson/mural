@@ -23,6 +23,10 @@ After=graphical-session.target
 # systems) systemd silently ignores the ordering constraint.
 After=plasma-plasmashell.service
 
+# Units stop in the opposite order: at logout D-Bus has to stay until the
+# wallpapers have ended, or web pages lose what they saved since they started.
+After=dbus.service
+
 # Mural is part of the graphical session — stop when the session ends.
 PartOf=graphical-session.target
 
