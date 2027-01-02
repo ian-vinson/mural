@@ -1,7 +1,7 @@
 MURAL - ENGINE ISSUES TRACKER
 =============================
-Last updated: 2027-01-01
-Mural aeec82a, engine 27a4d2e, branch phase3-end in both repositories.
+Last updated: 2027-01-02
+Mural aeec82a, engine 439f299, branch phase3-end in both repositories.
 
 This replaces the tracker of 2026-06-26. It also replaces
 KNOWN_ISSUES_v4.txt in the engine repository, which stops in August 2026 and
@@ -20,7 +20,7 @@ SUMMARY
     Partly done               2   (06, 15)
     Still there, harmless     1   (22)
 
-  Open now                   14   (OPEN-01 to OPEN-16 without 04 and 05)
+  Open now                   15   (OPEN-01 to OPEN-18 without 04, 05 and 13)
   Never tested                6
 
   Compared with Wallpaper Engine: 82 wallpapers
@@ -78,10 +78,6 @@ OPEN-12  Whole shaders in the log
   Driver warnings print complete shader sources. Still there on 1 January
   2027, for example with 3470948192.
 
-OPEN-13  Files to decide about before the release
-  lib.sceneScript.d.ts, assets/materials/util/solidlayer_instance.json,
-  solidlayer_instance_4.json and tools/reversing/ in the engine repository.
-
 OPEN-14  The compositor ends before the engine
   When KWin crashes, or a desktop ends its compositor before Mural's service,
   web pages lose what they saved since the engine started. GTK inside the
@@ -94,10 +90,21 @@ OPEN-15  A web wallpaper turns white with music
   the mouse moves, which may be right, then almost completely white with loud
   music. Not compared with the real program.
 
-OPEN-16  Two effects with shader errors
-  2186389461: 'v_Bounds' is undeclared. 3300031038: a value that can't be
-  written to (a_TexCoord). The rest of both scenes is drawn. Cause not known.
-  The first was NEW-36 in the old file.
+OPEN-16  Four effects with shader errors
+  2186389461: 'v_Bounds' is undeclared. 3300031038 and 3450697231: a value
+  that can't be written to (a_TexCoord). 3713073223: a syntax error at a dot.
+  The rest of these scenes is drawn. Cause not known. The first was NEW-36 in
+  the old file.
+
+OPEN-17  Two events of scene scripts are missing
+  resizeScreen() and destroy() are documented, but the engine never calls
+  them. No installed scene has either, so nothing is known to look wrong.
+
+OPEN-18  Two music players at the same time
+  Found in the code, not tried. When both already play while the engine
+  starts, the one that answers first is used. Later it's the last one that
+  started playing, but a new title of either one is shown. What the real
+  program does wasn't checked.
 
 NEVER TESTED
   Real RGB lights; changing the real login screen; a screen reader; a Steam
@@ -185,6 +192,16 @@ Web pages
 Running
   Control socket with live changes; monitors that go and come back; no black
   gap between wallpapers; pausing for windows on Plasma.
+
+Files removed from the engine repository on 2 January 2027 (OPEN-13)
+  391f801  lib.sceneScript.d.ts, solidlayer_instance.json and
+           solidlayer_instance_4.json. The engine uses the two materials of
+           the installed Wallpaper Engine
+  88db3ef  tools/reversing/
+  ba2dd06  The workflow that published the original project's package
+  3294b15  LWE_DEV_PLAN.md and WE_DOCS_REFERENCE.md
+  439f299  Two example pictures in the README
+  They stay in the Git history, as decided by the maintainer.
 
 Fixed on 31 December 2026 and 1 January 2027
   4ac71fb  3D scenes used the width of both monitors together

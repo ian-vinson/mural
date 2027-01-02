@@ -474,8 +474,6 @@ Nothing is published yet.
 To decide before the first release:
   - package names, and what happens next to the original engine
   - the D-Bus name
-  - lib.sceneScript.d.ts, two solidlayer_instance files and tools/reversing/
-    in the engine repository
 
 ---
 
